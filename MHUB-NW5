@@ -2547,7 +2547,7 @@ TabAutoRaid:CreateRadioButtons("Modos permitidos:", {"AMBOS", "SOLO NORM", "SOLO
 local vipTextStr = type(Config.RaidSettings.VipList) == "table" and table.concat(Config.RaidSettings.VipList, " ") or ""
 TabAutoRaid:CreateTextBox("VIP LIST (Separa con ESPACIOS, ej: N-18-S A-16-C)", vipTextStr, function(txt)
     local newList = {}
-    for entry in string.gmatch(txt, "%S+") do table.insert(newList, entry) end
+    for entry in string.gmatch(txt, "[^%s,]+") do table.insert(newList, entry) end
     Config.RaidSettings.VipList = newList; SaveConfig()
 end)
 
@@ -2697,25 +2697,34 @@ local function GetBestGlobalRaid()
         local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "S")
         local modeStr = isAsc and "A" or "N"
         local raidKey = modeStr .. "-" .. tostring(mapIdx) .. "-" .. rankStr
-        
-        if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
-        
-        if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
-        if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
-        if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
-        if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
-        if Config.RaidSettings.Blacklist[raidKey] then continue end
+        local raidKeyUpper = string.upper(raidKey)
 
         local isVip, vipRank = false, 0
+        for idx, vKey in ipairs(Config.RaidSettings.VipList) do
+            if raidKeyUpper == string.upper(tostring(vKey)) then
+                isVip = true
+                vipRank = idx
+                break
+            end
+        end
+
+        if not isVip then
+            if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
+            if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
+            if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
+            if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
+            if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
+            if Config.RaidSettings.Blacklist[raidKey] then continue end
+        end
+
         local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
         local isRuneTarget = Config.RaidSettings.Runes[runeKey] and (Config.RaidSettings.Runes[runeKey] > 0)
-        for idx, vKey in ipairs(Config.RaidSettings.VipList) do if raidKey == vKey then isVip = true; vipRank = idx; break end end
 
         local score = 0
-        if isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
+        if isVip then 
+            score = 1000000000 - (vipRank * 10000)
+        elseif isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
             score = 200000000 
-        elseif isVip then 
-            score = 100000000 - (vipRank * 10000)
         elseif isRuneTarget then
             score = 50000000
         else
@@ -2899,10 +2908,13 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
         if (now - LastEnterAttempt) < 3 then return end
         
         local bestRaid, totalActive = GetBestGlobalRaid()
-        if totalActive == 0 then
-            LblRaidStatus.Text = "💤 Raids en Descanso. Esperando..."
+        if not bestRaid then
+            LblRaidStatus.Text = totalActive == 0 and "💤 Raids en Descanso. Esperando..." or "⏳ Esperando Raid válida o VIP..."
             return 
         end
+
+        local currentMap = mapaActual or _G.LastSelectedMap or 1
+        if bestRaid.mapIdx ~= currentMap then return end
         
         if not root then return end
 
