@@ -200,43 +200,7 @@ function Utils.ParseValue(str) if not str or str == "" then return 0 end if str:
 function Utils.ParseDamageText(str) if not str or type(str) ~= "string" then return 0 end local cleanStr = string.gsub(str, "<[^>]+>", "") cleanStr = string.gsub(cleanStr, "[%+%-%s,]", "") local valStr, sufStr = string.match(cleanStr, "^([%d%.]+)(.*)$") if valStr then local num = tonumber(valStr) or 0 if sufStr and sufStr ~= "" then local mult = ReadSuffixes[sufStr] or ReadSuffixes[string.upper(sufStr)] if mult then return num * mult end end return num end return 0 end
 function Utils.GetCurrentRealHealth(model) if not model then return 0 end local maxVal = 0 for _, lbl in pairs(model:GetDescendants()) do if lbl:IsA("TextLabel") and lbl.Visible then local txt = lbl.Text if txt:match("%d") and not txt:find("Lvl") and not txt:find("Level") then local current = Utils.ParseValue(txt) if current > maxVal then maxVal = current end end end end return maxVal end
 function Utils.FormatHealth(val) if not val or val <= 0 then return "0" end if val == math.huge then return "INF" end for i = 306, 45, -3 do local base = 10^i if val >= base then return string.format("%.2f E%d", val/base, i) end end if val >= 1e42 then return string.format("%.2f Td", val/1e42) end if val >= 1e39 then return string.format("%.2f Dd", val/1e39) end if val >= 1e36 then return string.format("%.2f Ud", val/1e36) end if val >= 1e33 then return string.format("%.2f Dc", val/1e33) end if val >= 1e30 then return string.format("%.2f No", val/1e30) end if val >= 1e27 then return string.format("%.2f Oc", val/1e27) end if val >= 1e24 then return string.format("%.2f Sp", val/1e24) end if val >= 1e21 then return string.format("%.2f Sx", val/1e21) end if val >= 1e18 then return string.format("%.2f Qi", val/1e18) end if val >= 1e15 then return string.format("%.2f Qa", val/1e15) end if val >= 1e12 then return string.format("%.2f T", val/1e12) end if val >= 1e9 then return string.format("%.2f B", val/1e9) end if val >= 1e6 then return string.format("%.2f M", val/1e6) end if val >= 1e3 then return string.format("%.2f K", val/1e3) end return tostring(math.floor(val)) end
-function Utils.ManualTeleportAndEnter(isSiege)
-    local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return false end
-    for _, v in pairs(Workspace:GetDescendants()) do
-        if v:IsA("ProximityPrompt") and v.Parent and v.Parent:IsA("BasePart") then
-            local parentName = v.Parent.Parent and v.Parent.Parent.Name or ""
-            local matches = isSiege and parentName:find("CityRaidEnter") or (parentName:find("RaidEnter") and not parentName:find("City"))
-            if matches then
-                if _G.PausarMetralleta then _G.PausarMetralleta() end
-                local portalPos = v.Parent.Position
-                local destPos = (v.Parent.CFrame * CFrame.new(0, 3, 6)).Position
-                local flatLook = Vector3.new(portalPos.X, destPos.Y, portalPos.Z)
-
-                root.Anchored = false
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-                if (flatLook - destPos).Magnitude > 0.01 then
-                    root.CFrame = CFrame.new(destPos, flatLook)
-                else
-                    root.CFrame = CFrame.new(destPos)
-                end
-
-                task.wait(0.15)
-                if type(fireproximityprompt) == "function" then
-                    fireproximityprompt(v)
-                else
-                    v:InputHoldBegin()
-                    task.wait(v.HoldDuration + 0.1)
-                    v:InputHoldEnd()
-                end
-                return true
-            end
-        end
-    end
-    return false
-end
+function Utils.ManualTeleportAndEnter(isSiege) local char = LocalPlayer.Character local root = char and char:FindFirstChild("HumanoidRootPart") if not root then return false end for _, v in pairs(Workspace:GetDescendants()) do if v:IsA("ProximityPrompt") and v.Parent and v.Parent:IsA("BasePart") then local parentName = v.Parent.Parent and v.Parent.Parent.Name or "" local matches = isSiege and parentName:find("CityRaidEnter") or (parentName:find("RaidEnter") and not parentName:find("City")) if matches then if _G.PausarMetralleta then _G.PausarMetralleta() end root.AssemblyLinearVelocity = Vector3.zero root.AssemblyAngularVelocity = Vector3.zero root.CFrame = v.Parent.CFrame * CFrame.new(0, 3, 6) task.wait(0.15) if type(fireproximityprompt) == "function" then fireproximityprompt(v) else v:InputHoldBegin() task.wait(v.HoldDuration + 0.1) v:InputHoldEnd() end return true end end end return false end
 
 local LobbyPortalCache = nil
 function Utils.GetCurrentMapID(root)
@@ -1487,7 +1451,6 @@ local TabMetralleta = Hub:CreateTab("Metralleta")
 
 local MetState = {
     Activo = false, ModoManual = false, TargetKillInst = nil, TargetRefInst = nil, Vel = 0.05,
-    LastPositionedTarget = nil, LastPositionedRoot = nil,
     Limites = LimitesMobsBase,
     ScannedMobsCache = {},
     EnPausaTP = false,
@@ -1805,8 +1768,6 @@ local metHbConn = RunService.Heartbeat:Connect(function()
     btnMetToggle.BackgroundColor3 = MetState.Activo and Theme.Danger or Theme.Primary
 
     if not MetState.Activo then 
-        MetState.LastPositionedTarget = nil
-        MetState.LastPositionedRoot = nil
         LblStatusMet.Text = MetState.TargetKillInst and ("Enfoque: " .. MetState.TargetKillInst.Name) or "Estado: En reposo"
         if MetState.TargetKillInst and not Utils.EstaMuerto(MetState.TargetKillInst) then FocusHighlight.Adornee = MetState.TargetKillInst else FocusHighlight.Adornee = nil end
         
@@ -1834,17 +1795,10 @@ local metHbConn = RunService.Heartbeat:Connect(function()
     if myRoot and MetState.TargetKillInst and not Utils.EstaMuerto(MetState.TargetKillInst) then
         local targetPos = MetState.TargetKillInst.HumanoidRootPart.Position
         
-        if MetState.LastPositionedTarget ~= MetState.TargetKillInst or MetState.LastPositionedRoot ~= myRoot then
-            MetState.LastPositionedTarget = MetState.TargetKillInst
-            MetState.LastPositionedRoot = myRoot
-            myRoot.AssemblyLinearVelocity = Vector3.zero
-            myRoot.AssemblyAngularVelocity = Vector3.zero
-
-            local spawnPos = targetPos + Vector3.new(0, 3, -12)
-            local flatLook = Vector3.new(targetPos.X, spawnPos.Y, targetPos.Z)
-            myRoot.CFrame = CFrame.new(spawnPos, flatLook)
-        end
-        myRoot.Anchored = false
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.AssemblyAngularVelocity = Vector3.zero
+        myRoot.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, -12), targetPos)
+        myRoot.Anchored = true
         
         if MetState.TargetRefInst and not Utils.EstaMuerto(MetState.TargetRefInst) and MetState.TargetRefInst:FindFirstChild("HumanoidRootPart") then
             local refRoot = MetState.TargetRefInst.HumanoidRootPart
