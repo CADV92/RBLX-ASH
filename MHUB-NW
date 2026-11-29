@@ -95,7 +95,7 @@ local GemColorData = {
 }
 
 local ReadSuffixes = { ["k"]=1e3, ["m"]=1e6, ["b"]=1e9, ["t"]=1e12, ["K"]=1e3, ["M"]=1e6, ["B"]=1e9, ["T"]=1e12, ["Qa"]=1e15, ["Qi"]=1e18, ["Sx"]=1e21, ["Sp"]=1e24, ["Oc"]=1e27, ["No"]=1e30, ["Dc"]=1e33, ["Ud"]=1e36, ["Dd"]=1e39, ["Td"]=1e42 }
-for i = 45, 120, 3 do ReadSuffixes["E"..i] = 10^i end
+for i = 45, 306, 3 do ReadSuffixes["E"..i] = 10^i end
 
 -- ==============================================================================
 -- SISTEMA DE CONFIGURACIÓN (JSON)
@@ -107,7 +107,8 @@ local Config = {
         AutoRaid = false, AutoTP = false, AllowedMaps = { ["1"]=true, ["2"]=true, ["3"]=true, ["4"]=true, ["5"]=true, ["6"]=true, ["7"]=true, ["8"]=true, ["9"]=true, ["10"]=true, ["11"]=true, ["12"]=true, ["13"]=true, ["14"]=true, ["15"]=true, ["16"]=true, ["17"]=true, ["18"]=true, ["19"]=true, ["20"]=true },
         AllowedGradesNormal = { ["D"]=true, ["B"]=true, ["S"]=true, ["SS"]=true, ["G"]=true, ["N"]=true, ["M+"]=true, ["M++"]=true, ["XM"]=true, ["ULT"]=true },
         AllowedGradesASC = { ["E"]=true, ["D"]=true, ["C"]=true, ["B"]=true, ["A"]=true, ["S"]=true, ["SS"]=true, ["G"]=true, ["N"]=true, ["M"]=true },
-        AllowedModes = { Normal = true, ASC = true }, Priority = "MAP", Order = "HIGHEST", Blacklist = {}, VipList = { "N-18-S", "N-17-G", "N-16-G", "N-14-M+" }, Runes = { ["D"] = 0, ["B"] = 0, ["S"] = 0, ["G"] = 0, ["N"] = 0, ["M+"] = 0, ["M++"] = 0 }
+        AllowedModes = { Normal = true, ASC = true }, Priority = "MAP", Order = "HIGHEST", Blacklist = {}, VipList = { "N-18-S", "N-17-G", "N-16-G", "N-14-M+" }, Runes = { ["D"] = 0, ["B"] = 0, ["S"] = 0, ["G"] = 0, ["N"] = 0, ["M+"] = 0, ["M++"] = 0 },
+        AutoRuneSolver = false, AllowMapRuneInSolver = false
     },
     AutoOroEnabled = false, AutoDropEnabled = false,
     StaticGear = {
@@ -140,6 +141,9 @@ local function LoadConfig()
     end
 end
 LoadConfig()
+
+Config.RaidSettings.AutoRuneSolver = Config.RaidSettings.AutoRuneSolver or false
+Config.RaidSettings.AllowMapRuneInSolver = Config.RaidSettings.AllowMapRuneInSolver or false
 
 Config.RaidSettings = Config.RaidSettings or {}
 Config.RaidSettings.Blacklist = Config.RaidSettings.Blacklist or {}
@@ -199,7 +203,7 @@ function Utils.EsMobValido(enemy, myRoot, limites) if Utils.EstaMuerto(enemy) th
 function Utils.ParseValue(str) if not str or str == "" then return 0 end if str:find("/") then str = str:split("/")[1] end local cleanStr = str:gsub("HP:", ""):gsub("Health:", ""):gsub("hp:", ""):gsub("%s+", ""):gsub(",", "") local valStr, sufStr = cleanStr:match("^([%d%.]+)(.*)$") if valStr then local num = tonumber(valStr) or 0 if sufStr and sufStr ~= "" then local mult = ReadSuffixes[sufStr] or ReadSuffixes[string.upper(sufStr)]; if mult then return num * mult end end return num end return 0 end
 function Utils.ParseDamageText(str) if not str or type(str) ~= "string" then return 0 end local cleanStr = string.gsub(str, "<[^>]+>", "") cleanStr = string.gsub(cleanStr, "[%+%-%s,]", "") local valStr, sufStr = string.match(cleanStr, "^([%d%.]+)(.*)$") if valStr then local num = tonumber(valStr) or 0 if sufStr and sufStr ~= "" then local mult = ReadSuffixes[sufStr] or ReadSuffixes[string.upper(sufStr)] if mult then return num * mult end end return num end return 0 end
 function Utils.GetCurrentRealHealth(model) if not model then return 0 end local maxVal = 0 for _, lbl in pairs(model:GetDescendants()) do if lbl:IsA("TextLabel") and lbl.Visible then local txt = lbl.Text if txt:match("%d") and not txt:find("Lvl") and not txt:find("Level") then local current = Utils.ParseValue(txt) if current > maxVal then maxVal = current end end end end return maxVal end
-function Utils.FormatHealth(val) if not val then return "0" end if val >= 1e120 then return string.format("%.2f E120", val/1e120) end if val >= 1e117 then return string.format("%.2f E117", val/1e117) end if val >= 1e114 then return string.format("%.2f E114", val/1e114) end if val >= 1e111 then return string.format("%.2f E111", val/1e111) end if val >= 1e108 then return string.format("%.2f E108", val/1e108) end if val >= 1e105 then return string.format("%.2f E105", val/1e105) end if val >= 1e102 then return string.format("%.2f E102", val/1e102) end if val >= 1e99 then return string.format("%.2f E99", val/1e99) end if val >= 1e96 then return string.format("%.2f E96", val/1e96) end if val >= 1e93 then return string.format("%.2f E93", val/1e93) end if val >= 1e90 then return string.format("%.2f E90", val/1e90) end if val >= 1e87 then return string.format("%.2f E87", val/1e87) end if val >= 1e84 then return string.format("%.2f E84", val/1e84) end if val >= 1e81 then return string.format("%.2f E81", val/1e81) end if val >= 1e78 then return string.format("%.2f E78", val/1e78) end if val >= 1e75 then return string.format("%.2f E75", val/1e75) end if val >= 1e72 then return string.format("%.2f E72", val/1e72) end if val >= 1e69 then return string.format("%.2f E69", val/1e69) end if val >= 1e66 then return string.format("%.2f E66", val/1e66) end if val >= 1e63 then return string.format("%.2f E63", val/1e63) end if val >= 1e60 then return string.format("%.2f E60", val/1e60) end if val >= 1e57 then return string.format("%.2f E57", val/1e57) end if val >= 1e54 then return string.format("%.2f E54", val/1e54) end if val >= 1e51 then return string.format("%.2f E51", val/1e51) end if val >= 1e48 then return string.format("%.2f E48", val/1e48) end if val >= 1e45 then return string.format("%.2f E45", val/1e45) end if val >= 1e42 then return string.format("%.2f Td", val/1e42) end if val >= 1e39 then return string.format("%.2f Dd", val/1e39) end if val >= 1e36 then return string.format("%.2f Ud", val/1e36) end if val >= 1e33 then return string.format("%.2f Dc", val/1e33) end if val >= 1e30 then return string.format("%.2f No", val/1e30) end if val >= 1e27 then return string.format("%.2f Oc", val/1e27) end if val >= 1e24 then return string.format("%.2f Sp", val/1e24) end if val >= 1e21 then return string.format("%.2f Sx", val/1e21) end if val >= 1e18 then return string.format("%.2f Qi", val/1e18) end if val >= 1e15 then return string.format("%.2f Qa", val/1e15) end if val >= 1e12 then return string.format("%.2f T", val/1e12) end if val >= 1e9 then return string.format("%.2f B", val/1e9) end if val >= 1e6 then return string.format("%.2f M", val/1e6) end if val >= 1e3 then return string.format("%.2f K", val/1e3) end return tostring(math.floor(val)) end
+function Utils.FormatHealth(val) if not val or val <= 0 then return "0" end if val == math.huge then return "INF" end for i = 306, 45, -3 do local base = 10^i if val >= base then return string.format("%.2f E%d", val/base, i) end end if val >= 1e42 then return string.format("%.2f Td", val/1e42) end if val >= 1e39 then return string.format("%.2f Dd", val/1e39) end if val >= 1e36 then return string.format("%.2f Ud", val/1e36) end if val >= 1e33 then return string.format("%.2f Dc", val/1e33) end if val >= 1e30 then return string.format("%.2f No", val/1e30) end if val >= 1e27 then return string.format("%.2f Oc", val/1e27) end if val >= 1e24 then return string.format("%.2f Sp", val/1e24) end if val >= 1e21 then return string.format("%.2f Sx", val/1e21) end if val >= 1e18 then return string.format("%.2f Qi", val/1e18) end if val >= 1e15 then return string.format("%.2f Qa", val/1e15) end if val >= 1e12 then return string.format("%.2f T", val/1e12) end if val >= 1e9 then return string.format("%.2f B", val/1e9) end if val >= 1e6 then return string.format("%.2f M", val/1e6) end if val >= 1e3 then return string.format("%.2f K", val/1e3) end return tostring(math.floor(val)) end
 function Utils.ManualTeleportAndEnter(isSiege) local char = LocalPlayer.Character local root = char and char:FindFirstChild("HumanoidRootPart") if not root then return false end for _, v in pairs(Workspace:GetDescendants()) do if v:IsA("ProximityPrompt") and v.Parent and v.Parent:IsA("BasePart") then local parentName = v.Parent.Parent and v.Parent.Parent.Name or "" local matches = isSiege and parentName:find("CityRaidEnter") or (parentName:find("RaidEnter") and not parentName:find("City")) if matches then if _G.PausarMetralleta then _G.PausarMetralleta() end root.AssemblyLinearVelocity = Vector3.zero root.AssemblyAngularVelocity = Vector3.zero root.CFrame = v.Parent.CFrame * CFrame.new(0, 3, 6) task.wait(0.15) if type(fireproximityprompt) == "function" then fireproximityprompt(v) else v:InputHoldBegin() task.wait(v.HoldDuration + 0.1) v:InputHoldEnd() end return true end end end return false end
 
 local LobbyPortalCache = nil
@@ -239,7 +243,7 @@ task.spawn(function()
                     local targetID = args[1].mapId or args[1].toMapId
                     if targetID then 
                         local numID = tonumber(targetID) 
-                        if numID and numID > 50000 and numID <= 50021 then _G.LastSelectedMap = numID - 50000 end 
+                        if numID and numID > 50000 and numID <= 50022 then _G.LastSelectedMap = numID - 50000 end
                     end
                 end
             end
@@ -1300,16 +1304,21 @@ local function ParseRaidID(mapId, raidId)
     local mapIndex = mapId
     if mapId > 50000 and mapId < 60000 then mapIndex = mapId - 50000 end
     
-    local isAsc = false; local lvlRaw = 1
-    if raidId and raidId >= 935000 then 
-        isAsc = true; lvlRaw = raidId - 935000 - (mapIndex * 100) 
+    local isAsc, isEvent, lvlRaw = false, false, 1
+    if raidId == 937101 or raidId == 937102 then
+        isEvent = true
+        lvlRaw = 1
+    elseif raidId and raidId >= 935000 then 
+        isAsc = true
+        lvlRaw = raidId % 100
     elseif raidId and raidId >= 930000 then 
-        isAsc = false; lvlRaw = raidId - 930000 - ((mapIndex - 1) * 10) 
+        isAsc = false
+        lvlRaw = raidId - 930000 - ((mapIndex - 1) * 10) 
     end
     
     if lvlRaw < 1 then lvlRaw = 1 end
-    local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "S")
-    return mapIndex, rankStr, isAsc
+    local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "D")
+    return mapIndex, rankStr, isAsc, isEvent, lvlRaw
 end
 
 local function RefreshRaidUI()
@@ -1797,7 +1806,7 @@ local metHbConn = RunService.Heartbeat:Connect(function()
         
         myRoot.AssemblyLinearVelocity = Vector3.zero
         myRoot.AssemblyAngularVelocity = Vector3.zero
-        myRoot.CFrame = CFrame.new(targetPos + Vector3.new(0, 3, -12), targetPos)
+        myRoot.CFrame = CFrame.new(targetPos + Vector3.new(0, 5, -12), targetPos)
         myRoot.Anchored = true
         
         if MetState.TargetRefInst and not Utils.EstaMuerto(MetState.TargetRefInst) and MetState.TargetRefInst:FindFirstChild("HumanoidRootPart") then
@@ -2543,12 +2552,20 @@ TabAutoRaid:CreateRadioButtons("Modos permitidos:", {"AMBOS", "SOLO NORM", "SOLO
     end
 )
 
--- VIP List
+-- VIP List (Soporta objetivos directos y recetas tipo A-21-S:UP o A-21-N:DOWN+DOWN)
 local vipTextStr = type(Config.RaidSettings.VipList) == "table" and table.concat(Config.RaidSettings.VipList, " ") or ""
-TabAutoRaid:CreateTextBox("VIP LIST (Separa con ESPACIOS, ej: N-18-S A-16-C)", vipTextStr, function(txt)
+TabAutoRaid:CreateTextBox("VIP LIST (Ej: A-21-SS A-21-S:UP A-21-N:DOWN+DOWN)", vipTextStr, function(txt)
     local newList = {}
-    for entry in string.gmatch(txt, "%S+") do table.insert(newList, entry) end
+    for entry in string.gmatch(txt, "[^%s]+") do table.insert(newList, entry) end
     Config.RaidSettings.VipList = newList; SaveConfig()
+end)
+
+TabAutoRaid:CreateSideToggle("AUTO-RUNAS EN VIP (UP/DOWN)", Config.RaidSettings.AutoRuneSolver, function(state)
+    Config.RaidSettings.AutoRuneSolver = state; SaveConfig()
+end)
+
+TabAutoRaid:CreateSideToggle("USAR MAP RUNES EN AUTO-VIP", Config.RaidSettings.AllowMapRuneInSolver, function(state)
+    Config.RaidSettings.AllowMapRuneInSolver = state; SaveConfig()
 end)
 
 -- Generador de Tablas para Grid
@@ -2678,57 +2695,255 @@ end)
 -- ==========================================
 -- MOTOR DE PUNTUACIÓN Y TP
 -- ==========================================
+-- ==========================================
+-- MOTOR DE RUNAS (2 SLOTS) Y PUNTUACIÓN VIP
+-- ==========================================
+local RUNE_IDS = {
+    UP   = 10270,
+    DOWN = 10271,
+    M1 = 10265, M2 = 10266, M3 = 10267, M4 = 10268, M5 = 10269,
+    M6 = 10314, M7 = 10315, M8 = 10316, M9 = 10357, M10 = 10358,
+    M11 = 10359, M12 = 10360, M13 = 10361, M14 = 10362, M15 = 10363,
+    M16 = 10364, M17 = 10365, M18 = 10366, M19 = 10367, M20 = 10368,
+    M21 = 10381
+}
+
+local MAP_TO_RUNE_ID = {}
+local ID_TO_MAP_RUNE = {}
+for k, id in pairs(RUNE_IDS) do
+    local m = k:match("^M(%d+)$")
+    if m then
+        local num = tonumber(m)
+        MAP_TO_RUNE_ID[num] = id
+        ID_TO_MAP_RUNE[id] = num
+    end
+end
+
+-- Progresión real de NextGrade / PreGrade
+local NextGradeASC  = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
+local PreGradeASC   = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
+local NextGradeNorm = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
+local PreGradeNorm  = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
+
+local function GetOwnedRuneCount(itemId)
+    local found = nil
+    pcall(function()
+        local pm = PlayerManager or (ReplicatedStorage:FindFirstChild("Scripts") and require(ReplicatedStorage.Scripts.Share.Manager.PlayerManager))
+        local pData = pm and pm.localPlayerData
+        if not pData then return end
+        local bag = pData.items or pData.bagItems or pData.itemDic or pData.bag
+        if type(bag) == "table" then
+            local entry = bag[itemId] or bag[tostring(itemId)]
+            if type(entry) == "number" then
+                found = entry
+            elseif type(entry) == "table" then
+                found = entry.count or entry.num or entry.amount or 0
+            else
+                for _, v in pairs(bag) do
+                    if type(v) == "table" and (v.itemId == itemId or v.id == itemId) then
+                        found = v.count or v.num or v.amount or 0
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    return found or 999 -- Si no se puede leer el inventario local, no bloquea el intento
+end
+
+local function HasEnoughRunesForSlots(slot1Id, slot2Id)
+    local needed = {}
+    if slot1Id and slot1Id > 0 then needed[slot1Id] = (needed[slot1Id] or 0) + 1 end
+    if slot2Id and slot2Id > 0 then needed[slot2Id] = (needed[slot2Id] or 0) + 1 end
+    for id, qty in pairs(needed) do
+        if GetOwnedRuneCount(id) < qty then return false end
+    end
+    return true
+end
+
+local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, slot2Id)
+    local slots = {}
+    if slot1Id and slot1Id > 0 then table.insert(slots, slot1Id) end
+    if slot2Id and slot2Id > 0 then table.insert(slots, slot2Id) end
+    if isEvent and #slots > 1 then return nil end
+
+    local curMap, curGrade = baseMap, baseGrade
+    local mapRunesUsed = 0
+    local nextTbl = isAsc and NextGradeASC or NextGradeNorm
+    local preTbl  = isAsc and PreGradeASC  or PreGradeNorm
+
+    for _, itemId in ipairs(slots) do
+        if ID_TO_MAP_RUNE[itemId] then
+            mapRunesUsed = mapRunesUsed + 1
+            if mapRunesUsed > 1 or ID_TO_MAP_RUNE[itemId] == baseMap then
+                return nil
+            end
+            curMap = ID_TO_MAP_RUNE[itemId]
+        elseif itemId == RUNE_IDS.UP then
+            curGrade = nextTbl[curGrade]
+            if not curGrade then return nil end
+        elseif itemId == RUNE_IDS.DOWN then
+            curGrade = preTbl[curGrade]
+            if not curGrade then return nil end
+        else
+            return nil
+        end
+    end
+
+    local rankStr = isAsc and (RanksMapASC[curGrade] or "?") or (RanksMapNormal[curGrade] or "D")
+    local modeStr = isAsc and "A" or (isEvent and "E" or "N")
+    return {
+        key       = string.upper(modeStr .. "-" .. tostring(curMap) .. "-" .. rankStr),
+        mapPrefix = string.upper(modeStr .. "-" .. tostring(curMap)),
+        map       = curMap,
+        grade     = curGrade,
+        rank      = rankStr,
+        slot1     = slots[1],
+        slot2     = slots[2],
+        cost      = #slots
+    }
+end
+
+local function ParseVipToken(rawEntry)
+    local clean = string.upper(tostring(rawEntry)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
+    local basePart, runesPart = clean:match("^([^:]+):(.+)$")
+    if not basePart then
+        local noSolver = false
+        if clean:sub(-1) == "!" then
+            noSolver = true
+            clean = clean:sub(1, -2)
+        end
+        return { targetKey = clean, explicitSlots = nil, noSolver = noSolver }
+    end
+    local slots = {}
+    for token in runesPart:gmatch("[^%+%,]+") do
+        local id = RUNE_IDS[token]
+        if id then table.insert(slots, id) end
+    end
+    return { baseKey = basePart, explicitSlots = slots, noSolver = true }
+end
+
+local function MatchKeyPattern(outcome, pattern)
+    return outcome.key == pattern or pattern == outcome.mapPrefix or pattern == (outcome.mapPrefix .. "-*")
+end
+
 local function GetBestGlobalRaid()
     local best, bestScore, count = nil, -1, 0
     for mapId, info in pairs(ActiveRaids) do
         if (info.endTime - os.time()) < 10 then continue end
         count = count + 1
         
-        local mapIdx = mapId > 50000 and (mapId - 50000) or mapId
-        
-        local isAsc = false; local lvlRaw = 1
-        if info.raidId and info.raidId >= 935000 then 
-            isAsc = true; lvlRaw = info.raidId - 935000 - (mapIdx * 100)
-        elseif info.raidId and info.raidId >= 930000 then 
-            isAsc = false; lvlRaw = info.raidId - 930000 - ((mapIdx - 1) * 10) 
-        end
-        if lvlRaw < 1 then lvlRaw = 1 end
-        
-        local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "S")
-        local modeStr = isAsc and "A" or "N"
-        local raidKey = modeStr .. "-" .. tostring(mapIdx) .. "-" .. rankStr
-        
-        if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
-        
-        if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
-        if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
-        if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
-        if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
-        if Config.RaidSettings.Blacklist[raidKey] then continue end
+        local mapIdx, rankStr, isAsc, isEvent, lvlRaw = ParseRaidID(mapId, info.raidId or 0)
+        local baseOutcome = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, nil, nil)
+        if not baseOutcome then continue end
 
+        local chosenOutcome = baseOutcome
         local isVip, vipRank = false, 0
-        local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
-        local isRuneTarget = Config.RaidSettings.Runes[runeKey] and (Config.RaidSettings.Runes[runeKey] > 0)
-        for idx, vKey in ipairs(Config.RaidSettings.VipList) do if raidKey == vKey then isVip = true; vipRank = idx; break end end
+        local isBaseBlacklisted = Config.RaidSettings.Blacklist[baseOutcome.key] == true
 
+        -- 1. Evaluar VIP List (Recetas explícitas + Objetivos directos + Auto-Solver)
+        for idx, rawEntry in ipairs(Config.RaidSettings.VipList) do
+            local parsed = ParseVipToken(rawEntry)
+
+            if parsed.explicitSlots then
+                -- Formato explícito: ej. A-21-S:UP o A-21-N:DOWN+DOWN
+                if MatchKeyPattern(baseOutcome, parsed.baseKey) then
+                    local s1, s2 = parsed.explicitSlots[1], parsed.explicitSlots[2]
+                    if HasEnoughRunesForSlots(s1, s2) then
+                        local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, s1, s2)
+                        if sim then
+                            isVip = true; vipRank = idx; chosenOutcome = sim
+                            break
+                        end
+                    end
+                end
+            else
+                -- Formato objetivo: ej. A-21-SS (o N-21-D! para entrar solo si sale directa)
+                if MatchKeyPattern(baseOutcome, parsed.targetKey) then
+                    isVip = true; vipRank = idx; chosenOutcome = baseOutcome
+                    break
+                elseif Config.RaidSettings.AutoRuneSolver and not parsed.noSolver and not isEvent and not isBaseBlacklisted then
+                    local targetMapNum = tonumber(parsed.targetKey:match("^[AN]%-(%d+)"))
+                    local candidates = {
+                        { RUNE_IDS.UP, nil },
+                        { RUNE_IDS.DOWN, nil },
+                        { RUNE_IDS.UP, RUNE_IDS.UP },
+                        { RUNE_IDS.DOWN, RUNE_IDS.DOWN }
+                    }
+                    if Config.RaidSettings.AllowMapRuneInSolver and targetMapNum and targetMapNum ~= mapIdx and MAP_TO_RUNE_ID[targetMapNum] then
+                        local mId = MAP_TO_RUNE_ID[targetMapNum]
+                        table.insert(candidates, { mId, nil })
+                        table.insert(candidates, { mId, RUNE_IDS.UP })
+                        table.insert(candidates, { mId, RUNE_IDS.DOWN })
+                    end
+
+                    for _, combo in ipairs(candidates) do
+                        if HasEnoughRunesForSlots(combo[1], combo[2]) then
+                            local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, combo[1], combo[2])
+                            if sim and MatchKeyPattern(sim, parsed.targetKey) then
+                                isVip = true; vipRank = idx; chosenOutcome = sim
+                                break
+                            end
+                        end
+                    end
+                    if isVip then break end
+                end
+            end
+        end
+
+        if not isVip then
+            if isEvent then continue end
+            if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
+            if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
+            if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
+            if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
+            if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
+            local baseKey = (isAsc and "A-" or "N-") .. tostring(mapIdx) .. "-" .. rankStr
+            if Config.RaidSettings.Blacklist[baseKey] then continue end
+        end
+
+        local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
+        local targetRuneMap = Config.RaidSettings.Runes[runeKey] or 0
+        if not isVip and targetRuneMap > 0 and targetRuneMap ~= mapIdx and MAP_TO_RUNE_ID[targetRuneMap] then
+            local mId = MAP_TO_RUNE_ID[targetRuneMap]
+            if HasEnoughRunesForSlots(mId, nil) then
+                local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, mId, nil)
+                if sim then chosenOutcome = sim end
+            end
+        end
+
+        local isRuneTarget = (chosenOutcome.cost > 0) and not isVip
         local score = 0
-        if isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
+        if isVip then 
+            -- Prioridad VIP exacta menos una penalización mínima (100 pts) por cada runa gastada
+            score = 1000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
+        elseif isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
             score = 200000000 
-        elseif isVip then 
-            score = 100000000 - (vipRank * 10000)
         elseif isRuneTarget then
             score = 50000000
         else
             if isAsc then score = score + 10000000 end
             if Config.RaidSettings.Priority == "MAP" then
-                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((20 - mapIdx) * 100) + lvlRaw))
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((30 - mapIdx) * 100) + lvlRaw))
             else
-                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((20 - lvlRaw) * 1000) + mapIdx))
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((30 - lvlRaw) * 1000) + mapIdx))
             end
         end
 
         if score > bestScore then 
-            bestScore = score; best = { info=info, mapIdx=mapIdx, rank=rankStr, isAsc=isAsc, runeKey=runeKey } 
+            bestScore = score
+            best = {
+                info       = info,
+                mapIdx     = mapIdx,
+                rank       = rankStr,
+                isAsc      = isAsc,
+                runeKey    = runeKey,
+                slot1      = chosenOutcome.slot1,
+                slot2      = chosenOutcome.slot2,
+                finalMap   = chosenOutcome.map,
+                finalRank  = chosenOutcome.rank,
+                outcomeKey = chosenOutcome.key
+            } 
         end
     end
     return best, count
@@ -2899,10 +3114,13 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
         if (now - LastEnterAttempt) < 3 then return end
         
         local bestRaid, totalActive = GetBestGlobalRaid()
-        if totalActive == 0 then
-            LblRaidStatus.Text = "💤 Raids en Descanso. Esperando..."
+        if not bestRaid then
+            LblRaidStatus.Text = totalActive == 0 and "💤 Raids en Descanso. Esperando..." or "⏳ Esperando Raid válida o VIP..."
             return 
         end
+
+        local currentMap = mapaActual or _G.LastSelectedMap or 1
+        if bestRaid.mapIdx ~= currentMap then return end
         
         if not root then return end
 
@@ -2927,7 +3145,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
             
             task.spawn(function()
                 local remotes = ReplicatedStorage:WaitForChild("Remotes")
-                local mapIdx = _G.LastSelectedMap or 1
+                local mapIdx = bestRaid.mapIdx or _G.LastSelectedMap or 1
                 local mapRealID = 50000 + mapIdx
                 local raidID, isAsc, rankStr = 0, false, "D"
                 
@@ -2937,23 +3155,85 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     raidID = 930000 + ((mapIdx - 1) * 10) + 1 
                 end
                 
-                local startPos = root.Position
                 CurrentRaidIsASC = isAsc
-                pcall(function() remotes.CreateRaidTeam:InvokeServer(raidID) end)
+                local okCreate, createdTeam = pcall(function() return remotes.CreateRaidTeam:InvokeServer(raidID) end)
                 task.wait(0.5)
 
-                local rKey = isAsc and ("ASC_" .. rankStr) or rankStr
-                local targetRuneMap = Config.RaidSettings.Runes[rKey] or 0
+                local slot1 = bestRaid.slot1
+                local slot2 = bestRaid.slot2
+                local finalMap = bestRaid.finalMap or mapIdx
 
-                if targetRuneMap > 0 and targetRuneMap ~= mapIdx then
+                if slot1 or slot2 then
+                    LblRaidStatus.Text = string.format("🔮 Runas -> %s", bestRaid.outcomeKey or rankStr)
+                    local okRM, RaidsMgr = pcall(function()
+                        return require(ReplicatedStorage.Scripts.Client.Manager.RaidsManager)
+                    end)
+
+                    if okRM and RaidsMgr then
+                        local waitTeam = tick()
+                        while not RaidsMgr.currentTeamInfo and (tick() - waitTeam) < 0.6 do
+                            task.wait(0.05)
+                        end
+                        if not RaidsMgr.currentTeamInfo and okCreate and type(createdTeam) == "table" then
+                            RaidsMgr.currentTeamInfo = createdTeam
+                        end
+                    end
+
+                    local function IsSlotApplied(slotIdx, itemId)
+                        local team = okRM and RaidsMgr and RaidsMgr.currentTeamInfo
+                        if type(team) ~= "table" then return nil end
+                        if slotIdx == 1 then return team.itemId == itemId end
+                        if slotIdx == 2 then return team.itemTwoId == itemId end
+                        return false
+                    end
+
+                    local function ApplySlot(slotIdx, itemId)
+                        if not itemId then return end
+                        if okRM and RaidsMgr then
+                            RaidsMgr.currentItemSlot = slotIdx
+                            if type(RaidsMgr.UseRaidItem) == "function" then
+                                pcall(function() RaidsMgr:UseRaidItem(itemId) end)
+                            end
+                        end
+                        task.wait(0.2)
+
+                        if IsSlotApplied(slotIdx, itemId) ~= true then
+                            if slotIdx == 1 then
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId) end)
+                            else
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId, slotIdx) end)
+                                task.wait(0.2)
+                                if IsSlotApplied(slotIdx, itemId) == false then
+                                    pcall(function() remotes.UseRaidItem:FireServer({ itemId = itemId, slot = slotIdx }) end)
+                                end
+                            end
+                        end
+                    end
+
+                    ApplySlot(1, slot1)
+                    if slot2 then
+                        task.wait(0.25)
+                        ApplySlot(2, slot2)
+                    end
+                    task.wait(0.3)
+
+                    -- Seguro anti-error: si se requerían 2 runas y el Slot 2 no quedó puesto, cancelar sala
+                    if slot2 and IsSlotApplied(2, slot2) == false then
+                        LblRaidStatus.Text = "⚠️ Falló Slot 2 de runa, cancelando sala..."
+                        if remotes:FindFirstChild("QuitRaidsMap") then
+                            pcall(function() remotes.QuitRaidsMap:InvokeServer({ currentSlotIndex = 1, toMapId = mapRealID }) end)
+                        end
+                        RaidState.IsProcessing = false
+                        HandleRaidCooldown(3)
+                        return
+                    end
+                end
+
+                if finalMap ~= mapIdx then
                     _G.MapaOrigenAntesRuna = mapIdx
-                    RaidState.CurrentBossMap = targetRuneMap
-                    local runeCode = 10348 + targetRuneMap
-                    LblRaidStatus.Text = "🔮 Inyectando Runa M" .. targetRuneMap
-                    pcall(function() remotes.UseRaidItem:FireServer(runeCode) end); task.wait(0.3)
+                    RaidState.CurrentBossMap = finalMap
                     pcall(function() remotes.StartChallengeRaidMap:FireServer() end); task.wait(0.3)
-                    pcall(function() remotes.StartLocalPlayerTeleport:FireServer({ { hostId = LocalPlayer.UserId, mapId = 50100 + targetRuneMap } }) end)
-                    
+                    pcall(function() remotes.StartLocalPlayerTeleport:FireServer({ { hostId = LocalPlayer.UserId, mapId = 50100 + finalMap } }) end)
                     task.wait(0.6) 
                     pcall(function() remotes.LocalPlayerTeleportSuccess:InvokeServer() end)
                 else
