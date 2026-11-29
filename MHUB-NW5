@@ -2685,23 +2685,34 @@ local function GetBestGlobalRaid()
         count = count + 1
         
         local mapIdx = mapId > 50000 and (mapId - 50000) or mapId
+        local raidId = info.raidId or 0
         
-        local isAsc = false; local lvlRaw = 1
-        if info.raidId and info.raidId >= 935000 then 
-            isAsc = true; lvlRaw = info.raidId - 935000 - (mapIdx * 100)
-        elseif info.raidId and info.raidId >= 930000 then 
-            isAsc = false; lvlRaw = info.raidId - 930000 - ((mapIdx - 1) * 10) 
+        local isAsc, isEvent, lvlRaw = false, false, 1
+        if raidId == 937101 or raidId == 937102 then
+            -- Raids de evento (PlaceType = 3)
+            isEvent = true
+            lvlRaw = 1 -- Grado D en RanksMapNormal
+        elseif raidId >= 935000 then 
+            -- Ascension Towers (1..21+): los últimos 2 dígitos siempre son el grado (1..10)
+            isAsc = true
+            lvlRaw = raidId % 100
+        elseif raidId >= 930000 then 
+            -- Raids Normales (1..22+)
+            isAsc = false
+            lvlRaw = raidId - 930000 - ((mapIdx - 1) * 10)
         end
         if lvlRaw < 1 then lvlRaw = 1 end
         
-        local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "S")
-        local modeStr = isAsc and "A" or "N"
+        local rankStr = isAsc and (RanksMapASC[lvlRaw] or "?") or (RanksMapNormal[lvlRaw] or "D")
+        local modeStr = isAsc and "A" or (isEvent and "E" or "N")
         local raidKey = modeStr .. "-" .. tostring(mapIdx) .. "-" .. rankStr
         local raidKeyUpper = string.upper(raidKey)
+        local mapPrefixUpper = string.upper(modeStr .. "-" .. tostring(mapIdx))
 
         local isVip, vipRank = false, 0
-        for idx, vKey in ipairs(Config.RaidSettings.VipList) do
-            if raidKeyUpper == string.upper(tostring(vKey)) then
+        for idx, rawKey in ipairs(Config.RaidSettings.VipList) do
+            local vKey = string.upper(tostring(rawKey)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
+            if raidKeyUpper == vKey or vKey == mapPrefixUpper or vKey == (mapPrefixUpper .. "-*") then
                 isVip = true
                 vipRank = idx
                 break
@@ -2709,6 +2720,7 @@ local function GetBestGlobalRaid()
         end
 
         if not isVip then
+            if isEvent then continue end
             if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
             if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
             if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
@@ -2730,9 +2742,9 @@ local function GetBestGlobalRaid()
         else
             if isAsc then score = score + 10000000 end
             if Config.RaidSettings.Priority == "MAP" then
-                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((20 - mapIdx) * 100) + lvlRaw))
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((30 - mapIdx) * 100) + lvlRaw))
             else
-                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((20 - lvlRaw) * 1000) + mapIdx))
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((30 - lvlRaw) * 1000) + mapIdx))
             end
         end
 
