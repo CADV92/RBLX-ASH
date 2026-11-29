@@ -2808,14 +2808,19 @@ local function ParseVipToken(rawEntry)
     local clean = string.upper(tostring(rawEntry)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
     local basePart, runesPart = clean:match("^([^:]+):(.+)$")
     if not basePart then
-        return { targetKey = clean, explicitSlots = nil }
+        local noSolver = false
+        if clean:sub(-1) == "!" then
+            noSolver = true
+            clean = clean:sub(1, -2)
+        end
+        return { targetKey = clean, explicitSlots = nil, noSolver = noSolver }
     end
     local slots = {}
     for token in runesPart:gmatch("[^%+%,]+") do
         local id = RUNE_IDS[token]
         if id then table.insert(slots, id) end
     end
-    return { baseKey = basePart, explicitSlots = slots }
+    return { baseKey = basePart, explicitSlots = slots, noSolver = true }
 end
 
 local function MatchKeyPattern(outcome, pattern)
@@ -2834,6 +2839,7 @@ local function GetBestGlobalRaid()
 
         local chosenOutcome = baseOutcome
         local isVip, vipRank = false, 0
+        local isBaseBlacklisted = Config.RaidSettings.Blacklist[baseOutcome.key] == true
 
         -- 1. Evaluar VIP List (Recetas explícitas + Objetivos directos + Auto-Solver)
         for idx, rawEntry in ipairs(Config.RaidSettings.VipList) do
@@ -2852,11 +2858,11 @@ local function GetBestGlobalRaid()
                     end
                 end
             else
-                -- Formato objetivo: ej. A-21-SS
+                -- Formato objetivo: ej. A-21-SS (o N-21-D! para entrar solo si sale directa)
                 if MatchKeyPattern(baseOutcome, parsed.targetKey) then
                     isVip = true; vipRank = idx; chosenOutcome = baseOutcome
                     break
-                elseif Config.RaidSettings.AutoRuneSolver and not isEvent then
+                elseif Config.RaidSettings.AutoRuneSolver and not parsed.noSolver and not isEvent and not isBaseBlacklisted then
                     local targetMapNum = tonumber(parsed.targetKey:match("^[AN]%-(%d+)"))
                     local candidates = {
                         { RUNE_IDS.UP, nil },
@@ -3150,7 +3156,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 end
                 
                 CurrentRaidIsASC = isAsc
-                pcall(function() remotes.CreateRaidTeam:InvokeServer(raidID) end)
+                local okCreate, createdTeam = pcall(function() return remotes.CreateRaidTeam:InvokeServer(raidID) end)
                 task.wait(0.5)
 
                 local slot1 = bestRaid.slot1
@@ -3163,6 +3169,24 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                         return require(ReplicatedStorage.Scripts.Client.Manager.RaidsManager)
                     end)
 
+                    if okRM and RaidsMgr then
+                        local waitTeam = tick()
+                        while not RaidsMgr.currentTeamInfo and (tick() - waitTeam) < 0.6 do
+                            task.wait(0.05)
+                        end
+                        if not RaidsMgr.currentTeamInfo and okCreate and type(createdTeam) == "table" then
+                            RaidsMgr.currentTeamInfo = createdTeam
+                        end
+                    end
+
+                    local function IsSlotApplied(slotIdx, itemId)
+                        local team = okRM and RaidsMgr and RaidsMgr.currentTeamInfo
+                        if type(team) ~= "table" then return nil end
+                        if slotIdx == 1 then return team.itemId == itemId end
+                        if slotIdx == 2 then return team.itemTwoId == itemId end
+                        return false
+                    end
+
                     local function ApplySlot(slotIdx, itemId)
                         if not itemId then return end
                         if okRM and RaidsMgr then
@@ -3171,21 +3195,38 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                                 pcall(function() RaidsMgr:UseRaidItem(itemId) end)
                             end
                         end
-                        task.wait(0.15)
-                        -- Respaldo directo al RemoteEvent si currentTeamInfo aún no refleja el slot
-                        local team = okRM and RaidsMgr and RaidsMgr.currentTeamInfo
-                        local applied = team and ((slotIdx == 1 and team.itemId == itemId) or (slotIdx == 2 and team.itemTwoId == itemId))
-                        if not applied then
-                            pcall(function() remotes.UseRaidItem:FireServer(itemId) end)
+                        task.wait(0.2)
+
+                        if IsSlotApplied(slotIdx, itemId) ~= true then
+                            if slotIdx == 1 then
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId) end)
+                            else
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId, slotIdx) end)
+                                task.wait(0.2)
+                                if IsSlotApplied(slotIdx, itemId) == false then
+                                    pcall(function() remotes.UseRaidItem:FireServer({ itemId = itemId, slot = slotIdx }) end)
+                                end
+                            end
                         end
                     end
 
                     ApplySlot(1, slot1)
                     if slot2 then
-                        task.wait(0.2)
+                        task.wait(0.25)
                         ApplySlot(2, slot2)
                     end
                     task.wait(0.3)
+
+                    -- Seguro anti-error: si se requerían 2 runas y el Slot 2 no quedó puesto, cancelar sala
+                    if slot2 and IsSlotApplied(2, slot2) == false then
+                        LblRaidStatus.Text = "⚠️ Falló Slot 2 de runa, cancelando sala..."
+                        if remotes:FindFirstChild("QuitRaidsMap") then
+                            pcall(function() remotes.QuitRaidsMap:InvokeServer({ currentSlotIndex = 1, toMapId = mapRealID }) end)
+                        end
+                        RaidState.IsProcessing = false
+                        HandleRaidCooldown(3)
+                        return
+                    end
                 end
 
                 if finalMap ~= mapIdx then
