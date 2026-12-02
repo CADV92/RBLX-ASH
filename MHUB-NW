@@ -1167,6 +1167,7 @@ GUI.MapCloseBtn.Font = Enum.Font.GothamBold
 Instance.new("UICorner", GUI.MapCloseBtn).CornerRadius = UDim.new(0, 4)
 GUI.MapCloseBtn.MouseButton1Click:Connect(function() GUI.MapPanel.Visible = false end)
 
+GUI.MapScroll = Instance.new("ScrollingFrame", GUI.MapPanel)
 GUI.MapContainer = Instance.new("Frame", GUI.MapPanel)
 GUI.MapContainer.Size = UDim2.new(1, -12, 1, -35)
 GUI.MapContainer.Position = UDim2.new(0, 6, 0, 30)
@@ -2553,23 +2554,18 @@ TabAutoRaid:CreateRadioButtons("Modos permitidos:", {"AMBOS", "SOLO NORM", "SOLO
 
 -- VIP List (Soporta objetivos directos y recetas tipo A-21-S:UP o A-21-N:DOWN+DOWN)
 local vipTextStr = type(Config.RaidSettings.VipList) == "table" and table.concat(Config.RaidSettings.VipList, " ") or ""
-TabAutoRaid:CreateTextBox("VIP List (Ej: A-21-SS)", vipTextStr, function(txt)
+TabAutoRaid:CreateTextBox("VIP LIST (Ej: A-21-SS A-21-S:UP A-21-N:DOWN+DOWN)", vipTextStr, function(txt)
     local newList = {}
-    for entry in string.gmatch(txt, "[^%s]+") do
-        table.insert(newList, string.upper(entry))
-    end
-    Config.RaidSettings.VipList = newList
-    SaveConfig()
+    for entry in string.gmatch(txt, "[^%s]+") do table.insert(newList, entry) end
+    Config.RaidSettings.VipList = newList; SaveConfig()
 end)
 
-TabAutoRaid:CreateSideToggle("AUTO-RUNAS VIP (UP/DOWN)", Config.RaidSettings.AutoRuneSolver, function(state)
-    Config.RaidSettings.AutoRuneSolver = state
-    SaveConfig()
+TabAutoRaid:CreateSideToggle("AUTO-RUNAS EN VIP (UP/DOWN)", Config.RaidSettings.AutoRuneSolver, function(state)
+    Config.RaidSettings.AutoRuneSolver = state; SaveConfig()
 end)
 
-TabAutoRaid:CreateSideToggle("USAR MAP RUNES EN VIP", Config.RaidSettings.AllowMapRuneInSolver, function(state)
-    Config.RaidSettings.AllowMapRuneInSolver = state
-    SaveConfig()
+TabAutoRaid:CreateSideToggle("USAR MAP RUNES EN AUTO-VIP", Config.RaidSettings.AllowMapRuneInSolver, function(state)
+    Config.RaidSettings.AllowMapRuneInSolver = state; SaveConfig()
 end)
 
 -- Generador de Tablas para Grid
@@ -2697,7 +2693,10 @@ task.spawn(function()
 end)
 
 -- ==========================================
--- MOTOR DE RUNAS SIMPLE (2 SLOTS) Y VIP
+-- MOTOR DE PUNTUACIÓN Y TP
+-- ==========================================
+-- ==========================================
+-- MOTOR DE RUNAS (2 SLOTS) Y PUNTUACIÓN VIP
 -- ==========================================
 local RUNE_IDS = {
     UP   = 10270,
@@ -2706,7 +2705,7 @@ local RUNE_IDS = {
     M6 = 10314, M7 = 10315, M8 = 10316, M9 = 10357, M10 = 10358,
     M11 = 10359, M12 = 10360, M13 = 10361, M14 = 10362, M15 = 10363,
     M16 = 10364, M17 = 10365, M18 = 10366, M19 = 10367, M20 = 10368,
-    M21 = 10381, M22 = 10382
+    M21 = 10381
 }
 
 local MAP_TO_RUNE_ID = {}
@@ -2720,8 +2719,47 @@ for k, id in pairs(RUNE_IDS) do
     end
 end
 
-local NextGrade = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
-local PreGrade  = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
+-- Progresión real de NextGrade / PreGrade
+local NextGradeASC  = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
+local PreGradeASC   = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
+local NextGradeNorm = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
+local PreGradeNorm  = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
+
+local function GetOwnedRuneCount(itemId)
+    local found = nil
+    pcall(function()
+        local pm = PlayerManager or (ReplicatedStorage:FindFirstChild("Scripts") and require(ReplicatedStorage.Scripts.Share.Manager.PlayerManager))
+        local pData = pm and pm.localPlayerData
+        if not pData then return end
+        local bag = pData.items or pData.bagItems or pData.itemDic or pData.bag
+        if type(bag) == "table" then
+            local entry = bag[itemId] or bag[tostring(itemId)]
+            if type(entry) == "number" then
+                found = entry
+            elseif type(entry) == "table" then
+                found = entry.count or entry.num or entry.amount or 0
+            else
+                for _, v in pairs(bag) do
+                    if type(v) == "table" and (v.itemId == itemId or v.id == itemId) then
+                        found = v.count or v.num or v.amount or 0
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    return found or 999 -- Si no se puede leer el inventario local, no bloquea el intento
+end
+
+local function HasEnoughRunesForSlots(slot1Id, slot2Id)
+    local needed = {}
+    if slot1Id and slot1Id > 0 then needed[slot1Id] = (needed[slot1Id] or 0) + 1 end
+    if slot2Id and slot2Id > 0 then needed[slot2Id] = (needed[slot2Id] or 0) + 1 end
+    for id, qty in pairs(needed) do
+        if GetOwnedRuneCount(id) < qty then return false end
+    end
+    return true
+end
 
 local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, slot2Id)
     local slots = {}
@@ -2731,6 +2769,8 @@ local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, sl
 
     local curMap, curGrade = baseMap, baseGrade
     local mapRunesUsed = 0
+    local nextTbl = isAsc and NextGradeASC or NextGradeNorm
+    local preTbl  = isAsc and PreGradeASC  or PreGradeNorm
 
     for _, itemId in ipairs(slots) do
         if ID_TO_MAP_RUNE[itemId] then
@@ -2740,10 +2780,10 @@ local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, sl
             end
             curMap = ID_TO_MAP_RUNE[itemId]
         elseif itemId == RUNE_IDS.UP then
-            curGrade = NextGrade[curGrade]
+            curGrade = nextTbl[curGrade]
             if not curGrade then return nil end
         elseif itemId == RUNE_IDS.DOWN then
-            curGrade = PreGrade[curGrade]
+            curGrade = preTbl[curGrade]
             if not curGrade then return nil end
         else
             return nil
@@ -2764,9 +2804,27 @@ local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, sl
     }
 end
 
-local function MatchVipTarget(outcome, rawTarget)
-    local target = string.upper(tostring(rawTarget)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
-    return outcome.key == target or target == outcome.mapPrefix or target == (outcome.mapPrefix .. "-*")
+local function ParseVipToken(rawEntry)
+    local clean = string.upper(tostring(rawEntry)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
+    local basePart, runesPart = clean:match("^([^:]+):(.+)$")
+    if not basePart then
+        local noSolver = false
+        if clean:sub(-1) == "!" then
+            noSolver = true
+            clean = clean:sub(1, -2)
+        end
+        return { targetKey = clean, explicitSlots = nil, noSolver = noSolver }
+    end
+    local slots = {}
+    for token in runesPart:gmatch("[^%+%,]+") do
+        local id = RUNE_IDS[token]
+        if id then table.insert(slots, id) end
+    end
+    return { baseKey = basePart, explicitSlots = slots, noSolver = true }
+end
+
+local function MatchKeyPattern(outcome, pattern)
+    return outcome.key == pattern or pattern == outcome.mapPrefix or pattern == (outcome.mapPrefix .. "-*")
 end
 
 local function GetBestGlobalRaid()
@@ -2783,40 +2841,53 @@ local function GetBestGlobalRaid()
         local isVip, vipRank = false, 0
         local isBaseBlacklisted = Config.RaidSettings.Blacklist[baseOutcome.key] == true
 
+        -- 1. Evaluar VIP List (Recetas explícitas + Objetivos directos + Auto-Solver)
         for idx, rawEntry in ipairs(Config.RaidSettings.VipList) do
-            local targetClean = string.upper(tostring(rawEntry)):gsub("^ASC%-", "A-"):gsub("^NORMAL%-", "N-")
+            local parsed = ParseVipToken(rawEntry)
 
-            if MatchVipTarget(baseOutcome, targetClean) then
-                isVip = true
-                vipRank = idx
-                chosenOutcome = baseOutcome
-                break
-            elseif Config.RaidSettings.AutoRuneSolver and not isEvent and not isBaseBlacklisted then
-                local candidates = {
-                    { RUNE_IDS.UP, nil },
-                    { RUNE_IDS.DOWN, nil },
-                    { RUNE_IDS.UP, RUNE_IDS.UP },
-                    { RUNE_IDS.DOWN, RUNE_IDS.DOWN }
-                }
-
-                local targetMapNum = tonumber(targetClean:match("^[AN]%-(%d+)"))
-                if Config.RaidSettings.AllowMapRuneInSolver and targetMapNum and targetMapNum ~= mapIdx and MAP_TO_RUNE_ID[targetMapNum] then
-                    local mId = MAP_TO_RUNE_ID[targetMapNum]
-                    table.insert(candidates, { mId, nil })
-                    table.insert(candidates, { mId, RUNE_IDS.UP })
-                    table.insert(candidates, { mId, RUNE_IDS.DOWN })
-                end
-
-                for _, combo in ipairs(candidates) do
-                    local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, combo[1], combo[2])
-                    if sim and MatchVipTarget(sim, targetClean) then
-                        isVip = true
-                        vipRank = idx
-                        chosenOutcome = sim
-                        break
+            if parsed.explicitSlots then
+                -- Formato explícito: ej. A-21-S:UP o A-21-N:DOWN+DOWN
+                if MatchKeyPattern(baseOutcome, parsed.baseKey) then
+                    local s1, s2 = parsed.explicitSlots[1], parsed.explicitSlots[2]
+                    if HasEnoughRunesForSlots(s1, s2) then
+                        local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, s1, s2)
+                        if sim then
+                            isVip = true; vipRank = idx; chosenOutcome = sim
+                            break
+                        end
                     end
                 end
-                if isVip then break end
+            else
+                -- Formato objetivo: ej. A-21-SS (o N-21-D! para entrar solo si sale directa)
+                if MatchKeyPattern(baseOutcome, parsed.targetKey) then
+                    isVip = true; vipRank = idx; chosenOutcome = baseOutcome
+                    break
+                elseif Config.RaidSettings.AutoRuneSolver and not parsed.noSolver and not isEvent and not isBaseBlacklisted then
+                    local targetMapNum = tonumber(parsed.targetKey:match("^[AN]%-(%d+)"))
+                    local candidates = {
+                        { RUNE_IDS.UP, nil },
+                        { RUNE_IDS.DOWN, nil },
+                        { RUNE_IDS.UP, RUNE_IDS.UP },
+                        { RUNE_IDS.DOWN, RUNE_IDS.DOWN }
+                    }
+                    if Config.RaidSettings.AllowMapRuneInSolver and targetMapNum and targetMapNum ~= mapIdx and MAP_TO_RUNE_ID[targetMapNum] then
+                        local mId = MAP_TO_RUNE_ID[targetMapNum]
+                        table.insert(candidates, { mId, nil })
+                        table.insert(candidates, { mId, RUNE_IDS.UP })
+                        table.insert(candidates, { mId, RUNE_IDS.DOWN })
+                    end
+
+                    for _, combo in ipairs(candidates) do
+                        if HasEnoughRunesForSlots(combo[1], combo[2]) then
+                            local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, combo[1], combo[2])
+                            if sim and MatchKeyPattern(sim, parsed.targetKey) then
+                                isVip = true; vipRank = idx; chosenOutcome = sim
+                                break
+                            end
+                        end
+                    end
+                    if isVip then break end
+                end
             end
         end
 
@@ -2827,19 +2898,24 @@ local function GetBestGlobalRaid()
             if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
             if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
             if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
-            if isBaseBlacklisted then continue end
+            local baseKey = (isAsc and "A-" or "N-") .. tostring(mapIdx) .. "-" .. rankStr
+            if Config.RaidSettings.Blacklist[baseKey] then continue end
         end
 
         local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
         local targetRuneMap = Config.RaidSettings.Runes[runeKey] or 0
         if not isVip and targetRuneMap > 0 and targetRuneMap ~= mapIdx and MAP_TO_RUNE_ID[targetRuneMap] then
-            local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, MAP_TO_RUNE_ID[targetRuneMap], nil)
-            if sim then chosenOutcome = sim end
+            local mId = MAP_TO_RUNE_ID[targetRuneMap]
+            if HasEnoughRunesForSlots(mId, nil) then
+                local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, mId, nil)
+                if sim then chosenOutcome = sim end
+            end
         end
 
         local isRuneTarget = (chosenOutcome.cost > 0) and not isVip
         local score = 0
         if isVip then 
+            -- Prioridad VIP exacta menos una penalización mínima (100 pts) por cada runa gastada
             score = 1000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
         elseif isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
             score = 200000000 
@@ -2920,7 +2996,9 @@ local function HandleRaidRewardUI()
         local settlement = raidPanel:FindFirstChild("SettlementFrame")
         local defeatFrame = raidPanel:FindFirstChild("Defeat")
         
-        pcall(function() ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("GainRaidsRewards"):InvokeServer({1}) end)
+        if RaidState.IsInInstance or (settlement and settlement.Visible) or (defeatFrame and defeatFrame.Visible) then
+            pcall(function() ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("GainRaidsRewards"):InvokeServer({1}) end)
+        end
         
         if settlement and settlement.Visible then
             local btn = settlement:FindFirstChild("CloseBtn") or settlement:FindFirstChild("ConfirmBtn")
@@ -2954,6 +3032,7 @@ local function HandleRaidRewardUI()
             if LblRaidStatus then LblRaidStatus.Text = "🎁 FINALIZADO / LIMPIANDO UI" end
             local fightFrame = raidPanel:FindFirstChild("FightFrame")
             if fightFrame then fightFrame.Visible = false end
+            raidPanel.Enabled = false
             return true
         end
     end
@@ -2969,15 +3048,20 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
     LastRaidTick = now
 
     local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    
     local mapaActual = root and Utils.GetCurrentMapID(root) or nil
     local enLobby = (mapaActual ~= nil)
 
+    -- ==========================================
+    -- [CORRECCIÓN COOLDOWN] Detección de Lobby por Umbrales y Reset Seguro
+    -- ==========================================
     if enLobby then
         _G.LastSelectedMap = mapaActual
         if RaidState.IsInInstance and (now - RaidState.EntryTime > 5) then
             local tiempoTranscurrido = now - RaidState.EntryTime
             local cdRestante = 20 - tiempoTranscurrido
 
+            -- Reset All State
             RaidState.IsInInstance = false
             RaidState.NoBossTimer = nil
             RaidState.ForceExit = false
@@ -2991,6 +3075,8 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
             RaidState.BossInst = nil
             RaidState.CurrentBossMap = nil 
             _G.MapaOrigenAntesRuna = nil 
+            
+            -- [NUEVO] Cambiamos radicalmente el EntryTime para que cualquier task.spawn viejo se cancele.
             RaidState.EntryTime = now + 99999 
             
             if cdRestante > 0 then
@@ -3037,6 +3123,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
 
         local currentMap = mapaActual or _G.LastSelectedMap or 1
         if bestRaid.mapIdx ~= currentMap then return end
+        
         if not root then return end
 
         local portalFound = false
@@ -3071,36 +3158,86 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 end
                 
                 CurrentRaidIsASC = isAsc
-                pcall(function() remotes.CreateRaidTeam:InvokeServer(raidID) end)
-                task.wait(0.45)
+                local okCreate, createdTeam = pcall(function() return remotes.CreateRaidTeam:InvokeServer(raidID) end)
+                task.wait(0.5)
 
                 local slot1 = bestRaid.slot1
                 local slot2 = bestRaid.slot2
                 local finalMap = bestRaid.finalMap or mapIdx
 
-                if slot1 then
-                    LblRaidStatus.Text = string.format("🔮 Aplicando Runa 1 -> %s", bestRaid.outcomeKey or rankStr)
-                    pcall(function() remotes.UseRaidItem:FireServer(slot1) end)
-                    task.wait(0.45)
-                end
+                if slot1 or slot2 then
+                    LblRaidStatus.Text = string.format("🔮 Runas -> %s", bestRaid.outcomeKey or rankStr)
+                    local okRM, RaidsMgr = pcall(function()
+                        return require(ReplicatedStorage.Scripts.Client.Manager.RaidsManager)
+                    end)
 
-                if slot2 then
-                    LblRaidStatus.Text = string.format("🔮 Aplicando Runa 2 -> %s", bestRaid.outcomeKey or rankStr)
-                    pcall(function() remotes.UseRaidItem:FireServer(slot2, 2) end)
-                    task.wait(0.45)
+                    if okRM and RaidsMgr then
+                        local waitTeam = tick()
+                        while not RaidsMgr.currentTeamInfo and (tick() - waitTeam) < 0.6 do
+                            task.wait(0.05)
+                        end
+                        if not RaidsMgr.currentTeamInfo and okCreate and type(createdTeam) == "table" then
+                            RaidsMgr.currentTeamInfo = createdTeam
+                        end
+                    end
+
+                    local function IsSlotApplied(slotIdx, itemId)
+                        local team = okRM and RaidsMgr and RaidsMgr.currentTeamInfo
+                        if type(team) ~= "table" then return nil end
+                        if slotIdx == 1 then return team.itemId == itemId end
+                        if slotIdx == 2 then return team.itemTwoId == itemId end
+                        return false
+                    end
+
+                    local function ApplySlot(slotIdx, itemId)
+                        if not itemId then return end
+                        if okRM and RaidsMgr then
+                            RaidsMgr.currentItemSlot = slotIdx
+                            if type(RaidsMgr.UseRaidItem) == "function" then
+                                pcall(function() RaidsMgr:UseRaidItem(itemId) end)
+                            end
+                        end
+                        task.wait(0.2)
+
+                        if IsSlotApplied(slotIdx, itemId) ~= true then
+                            if slotIdx == 1 then
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId) end)
+                            else
+                                pcall(function() remotes.UseRaidItem:FireServer(itemId, slotIdx) end)
+                                task.wait(0.2)
+                                if IsSlotApplied(slotIdx, itemId) == false then
+                                    pcall(function() remotes.UseRaidItem:FireServer({ itemId = itemId, slot = slotIdx }) end)
+                                end
+                            end
+                        end
+                    end
+
+                    ApplySlot(1, slot1)
+                    if slot2 then
+                        task.wait(0.25)
+                        ApplySlot(2, slot2)
+                    end
+                    task.wait(0.3)
+
+                    -- Seguro anti-error: si se requerían 2 runas y el Slot 2 no quedó puesto, cancelar sala
+                    if slot2 and IsSlotApplied(2, slot2) == false then
+                        LblRaidStatus.Text = "⚠️ Falló Slot 2 de runa, cancelando sala..."
+                        if remotes:FindFirstChild("QuitRaidsMap") then
+                            pcall(function() remotes.QuitRaidsMap:InvokeServer({ currentSlotIndex = 1, toMapId = mapRealID }) end)
+                        end
+                        RaidState.IsProcessing = false
+                        HandleRaidCooldown(3)
+                        return
+                    end
                 end
 
                 if finalMap ~= mapIdx then
                     _G.MapaOrigenAntesRuna = mapIdx
                     RaidState.CurrentBossMap = finalMap
-                    pcall(function() remotes.StartChallengeRaidMap:FireServer() end)
-                    task.wait(1.0)
-                    local checkRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    if checkRoot and Utils.GetCurrentMapID(checkRoot) ~= nil then
-                        pcall(function() remotes.StartLocalPlayerTeleport:FireServer({ { hostId = LocalPlayer.UserId, mapId = 50100 + finalMap } }) end)
-                        task.wait(0.6)
-                        pcall(function() remotes.LocalPlayerTeleportSuccess:InvokeServer({ slotIndex = 1, mapId = 50100 + finalMap }) end)
-                    end
+                    pcall(function() remotes.StartChallengeRaidMap:FireServer() end); task.wait(0.3)
+                    pcall(function() remotes.StartLocalPlayerTeleport:FireServer({ { hostId = LocalPlayer.UserId, mapId = 50100 + finalMap } }) end)
+                    task.wait(0.6) 
+                    pcall(function() remotes.LocalPlayerTeleportSuccess:InvokeServer() end)
                 else
                     RaidState.CurrentBossMap = mapIdx 
                     pcall(function() remotes.StartChallengeRaidMap:FireServer() end)
@@ -3124,7 +3261,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 if tpSuccess then
                     LblRaidStatus.Text = "✅ ¡En Instancia! Esperando Jefe..."
                     RaidState.IsInInstance = true
-                    RaidState.EntryTime = tick()
+                    RaidState.EntryTime = tick() -- ESTABLECEMOS LA NUEVA SESIÓN
                     RaidState.BossDeathTime = nil
                     RaidState.ForceExit = false
                     RaidState.ExitTriggered = false
@@ -3133,16 +3270,6 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     LastBossPos = nil
                     RaidState.BossInst = nil
                     RaidState.SawBossAlive = false
-
-                    pcall(function()
-                        local pGui = LocalPlayer:FindFirstChild("PlayerGui")
-                        local raidPanel = pGui and pGui:FindFirstChild("RaidsFightPanel")
-                        if raidPanel then
-                            raidPanel.Enabled = true
-                            local fightFrame = raidPanel:FindFirstChild("FightFrame")
-                            if fightFrame then fightFrame.Visible = true end
-                        end
-                    end)
                     
                     task.spawn(function()
                         task.wait(1.5)
@@ -3176,9 +3303,11 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
     end
 
     -- 3. GESTIÓN DE JEFE Y COFRE (Dentro de la Instancia)
-    if RaidState.IsInInstance and not RaidState.IsProcessing then
-        
+    if Config.RaidSettings.AutoRaid then
         HandleRaidRewardUI()
+    end
+
+    if RaidState.IsInInstance and not RaidState.IsProcessing then
         
         local currentSession = RaidState.EntryTime -- Asegurar que trabajamos sobre esta sesión
         
