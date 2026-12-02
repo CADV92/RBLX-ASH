@@ -3078,7 +3078,9 @@ local function HandleRaidRewardUI()
         local settlement = raidPanel:FindFirstChild("SettlementFrame")
         local defeatFrame = raidPanel:FindFirstChild("Defeat")
         
-        pcall(function() ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("GainRaidsRewards"):InvokeServer({1}) end)
+        if RaidState.IsInInstance or (settlement and settlement.Visible) or (defeatFrame and defeatFrame.Visible) then
+            pcall(function() ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("GainRaidsRewards"):InvokeServer({1}) end)
+        end
         
         if settlement and settlement.Visible then
             local btn = settlement:FindFirstChild("CloseBtn") or settlement:FindFirstChild("ConfirmBtn")
@@ -3112,7 +3114,7 @@ local function HandleRaidRewardUI()
             if LblRaidStatus then LblRaidStatus.Text = "🎁 FINALIZADO / LIMPIANDO UI" end
             local fightFrame = raidPanel:FindFirstChild("FightFrame")
             if fightFrame then fightFrame.Visible = false end
-            raidPanel.Enabled = false 
+            raidPanel.Enabled = false
             return true
         end
     end
@@ -3383,9 +3385,11 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
     end
 
     -- 3. GESTIÓN DE JEFE Y COFRE (Dentro de la Instancia)
-    if RaidState.IsInInstance and not RaidState.IsProcessing then
-        
+    if Config.RaidSettings.AutoRaid then
         HandleRaidRewardUI()
+    end
+
+    if RaidState.IsInInstance and not RaidState.IsProcessing then
         
         local currentSession = RaidState.EntryTime -- Asegurar que trabajamos sobre esta sesión
         
