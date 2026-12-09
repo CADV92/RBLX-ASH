@@ -1,0 +1,1494 @@
+-- ==============================================================================
+-- 0. CONFIGURACIÓN PRINCIPAL (ELIGE QUÉ ARRANCAR AUTOMÁTICAMENTE)
+-- ==============================================================================
+local CONFIG = {
+    -- Módulos al iniciar el script (true = inicia activado | false = inicia apagado)
+    ActivarBossAlIniciar      = false, -- Inicia Event Boss (solo jefes si Esferas está en false)
+    ActivarEsferasAlIniciar   = false, -- Inicia Auto-Esferas + Panel de Esferas
+    ActivarGoldShopAlIniciar  = true,  -- Inicia Auto-Buy de Cash Rolls y Antiques M22
+    ActivarAntiLagAlIniciar   = false, -- Inicia bloqueo de partículas/efectos
+
+    -- Ajustes del Event Boss
+    MetralletaActivaAlIniciar = false, -- false = Sincroniza automáticamente al presionar K
+    PausarHubExterno          = true,  -- true = Pausa tu Mirror Hub externo durante el evento
+
+    -- Atajos de teclado
+    TeclaMetralleta           = Enum.KeyCode.K,
+    TeclaPanelEsferas         = Enum.KeyCode.B,
+    TeclaOcultarTodo          = Enum.KeyCode.LeftControl,
+    TeclaAntiLag              = Enum.KeyCode.F4
+}
+
+-- ==============================================================================
+-- SERVICIOS Y CONTROL DE SESIÓN MAESTRA
+-- ==============================================================================
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local LocalPlayer = Players.LocalPlayer
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+_G.ASH_MasterRunId = (_G.ASH_MasterRunId or 0) + 1
+local MASTER_RUN_ID = _G.ASH_MasterRunId
+
+local function ScriptSigueActivo()
+    return _G.ASH_MasterRunId == MASTER_RUN_ID
+end
+
+-- ==============================================================================
+-- 1. MÓDULO ANTI-LAG V2
+-- ==============================================================================
+if _G.AntiLagActivo == nil then _G.AntiLagActivo = false end
+local onAntiLagChanged = nil
+
+local function ToggleEfectosVisuales(estado, silencioso)
+    _G.AntiLagActivo = estado
+
+    local effectFolder = ReplicatedStorage:FindFirstChild("Effect")
+    if effectFolder then
+        for _, obj in ipairs(effectFolder:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Trail") then
+                obj.Enabled = not estado
+                if estado and obj:IsA("ParticleEmitter") then
+                    obj.Rate = 0
+                end
+            end
+        end
+    end
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Trail") then
+            obj.Enabled = not estado
+            if estado and obj:IsA("ParticleEmitter") then
+                obj.Rate = 0
+            end
+        end
+    end
+
+    if onAntiLagChanged then onAntiLagChanged() end
+
+    if not silencioso then
+        pcall(function()
+            StarterGui:SetCore("SendNotification", {
+                Title = "Anti-Lag V2",
+                Text = estado and "Efectos BLOQUEADOS (+FPS)" or "Efectos RESTAURADOS",
+                Duration = 2
+            })
+        end)
+    end
+end
+
+if _G.AntiLagBucle then _G.AntiLagBucle:Disconnect() end
+_G.AntiLagBucle = RunService.Heartbeat:Connect(function()
+    if _G.AntiLagActivo then
+        local cam = Workspace.CurrentCamera
+        if cam then
+            for _, obj in ipairs(cam:GetDescendants()) do
+                if obj:IsA("ParticleEmitter") and obj.Enabled then
+                    obj.Enabled = false
+                    obj.Rate = 0
+                end
+            end
+        end
+    end
+end)
+
+-- ==============================================================================
+-- 2. MÓDULO GOLDSHOP AUTO-BUY (CASH ROLLS + ANTIQUE M22)
+-- ==============================================================================
+local GoldShopState = {
+    Enabled = false,
+    RunId = 0,
+    EstadoTexto = "Apagado"
+}
+local onGoldShopChanged = nil
+
+_G.GoldShop_RequestCounter = _G.GoldShop_RequestCounter or 0
+
+local TARGET_OFFERS = {
+    [500101] = "Map 22 Antique Treasure Chest",
+    [500107] = "Cash Rolls (x1)",
+    [500108] = "Cash Rolls (x3)",
+    [500109] = "Cash Rolls (x5)",
+    [500110] = "Cash Rolls (x10)",
+}
+
+if not _G.GoldShop_ListenerConnected then
+    local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local ResultRemote = Remotes and Remotes:FindFirstChild("GoldShopPurchaseResult")
+    if ResultRemote and ResultRemote:IsA("RemoteEvent") then
+        _G.GoldShop_ListenerConnected = true
+        ResultRemote.OnClientEvent:Connect(function(result)
+            if type(result) == "table" then
+                if result.success then
+                    print(string.format("[Xeno GoldShop OK] Compra #%s confirmada.", tostring(result.requestId)))
+                else
+                    warn(string.format("[Xeno GoldShop Error] Compra #%s rechazada: %s", tostring(result.requestId), tostring(result.message)))
+                end
+            end
+        end)
+    end
+end
+
+local function EjecutarCobroGoldShop(runId)
+    local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+    local BuyRemote = Remotes:WaitForChild("BuyGoldShopItem")
+    local RequestRemote = Remotes:FindFirstChild("GoldShopRequest")
+
+    if not (RequestRemote and RequestRemote:IsA("RemoteFunction")) then
+        warn("[Xeno GoldShop] No se encontró GoldShopRequest en Remotes.")
+        GoldShopState.EstadoTexto = "Error: Sin Remote"
+        if onGoldShopChanged then onGoldShopChanged() end
+        return nil
+    end
+
+    local ultimaTienda = nil
+
+    for intento = 1, 5 do
+        if not GoldShopState.Enabled or GoldShopState.RunId ~= runId or not ScriptSigueActivo() then
+            return nil
+        end
+
+        GoldShopState.EstadoTexto = "Revisando (" .. intento .. "/5)..."
+        if onGoldShopChanged then onGoldShopChanged() end
+
+        local ok, response = pcall(function()
+            return RequestRemote:InvokeServer({ ["action"] = "Get" })
+        end)
+
+        if not ok or type(response) ~= "table" or not response.shop then
+            warn("[Xeno GoldShop] Error consultando tienda (intento " .. intento .. "), reintentando...")
+            task.wait(1.5)
+            continue
+        end
+
+        local shop = response.shop
+        ultimaTienda = shop
+        local oroActual = shop.gold or 0
+        local pendientes = 0
+
+        task.wait(0.6)
+
+        for _, offer in ipairs(shop.offers or {}) do
+            if not GoldShopState.Enabled or GoldShopState.RunId ~= runId then return nil end
+
+            local esObjetivo = TARGET_OFFERS[offer.id] or offer.rewardId == 10034 or offer.rewardId == 10875
+
+            if esObjetivo then
+                local bought = offer.bought or 0
+                local maxNum = offer.maxNumber or 1
+
+                while bought < maxNum do
+                    if not GoldShopState.Enabled or GoldShopState.RunId ~= runId then return nil end
+
+                    if offer.price > oroActual then
+                        warn(string.format("[Xeno GoldShop] Oro insuficiente para %s (Necesitas: %.2E)",
+                            tostring(offer.name), offer.price))
+                        break
+                    end
+
+                    _G.GoldShop_RequestCounter += 1
+                    pendientes += 1
+
+                    local args = {
+                        {
+                            action = "Buy",
+                            requestId = _G.GoldShop_RequestCounter,
+                            id = offer.id,
+                            roundId = shop.roundId,
+                            bought = bought,
+                            price = offer.price,
+                            amount = offer.amount
+                        }
+                    }
+
+                    BuyRemote:FireServer(unpack(args))
+                    oroActual -= offer.price
+                    bought += 1
+
+                    print(string.format("[Xeno GoldShop] Pasada %d -> %s (x%s) | %d/%d | reqId: %d",
+                        intento, tostring(offer.name), tostring(offer.amount), bought, maxNum, _G.GoldShop_RequestCounter))
+
+                    task.wait(0.75)
+                end
+            end
+        end
+
+        if pendientes == 0 then
+            print("[Xeno GoldShop] Verificación finalizada: objetivos disponibles cobrados.")
+            break
+        end
+
+        task.wait(1.2)
+    end
+
+    return ultimaTienda and ultimaTienda.endTime
+end
+
+local function SetGoldShopEnabled(estado)
+    if GoldShopState.Enabled == estado then return end
+    GoldShopState.Enabled = estado
+    GoldShopState.RunId += 1
+    local myRunId = GoldShopState.RunId
+
+    if not estado then
+        GoldShopState.EstadoTexto = "Apagado"
+        if onGoldShopChanged then onGoldShopChanged() end
+        return
+    end
+
+    GoldShopState.EstadoTexto = "Iniciando..."
+    if onGoldShopChanged then onGoldShopChanged() end
+
+    task.spawn(function()
+        while GoldShopState.Enabled and GoldShopState.RunId == myRunId and ScriptSigueActivo() do
+            local endTime = EjecutarCobroGoldShop(myRunId)
+            if not GoldShopState.Enabled or GoldShopState.RunId ~= myRunId then break end
+
+            local now = workspace:GetServerTimeNow()
+            if endTime and endTime > now then
+                local espera = (endTime - now) + 4
+                GoldShopState.EstadoTexto = string.format("Esperando (%dm)", math.ceil(espera / 60))
+                if onGoldShopChanged then onGoldShopChanged() end
+                print(string.format("[Xeno GoldShop] Esperando %.0f segundos para la siguiente rotación...", espera))
+
+                local finEspera = os.clock() + espera
+                while os.clock() < finEspera do
+                    if not GoldShopState.Enabled or GoldShopState.RunId ~= myRunId or not ScriptSigueActivo() then
+                        return
+                    end
+                    task.wait(1)
+                end
+            else
+                GoldShopState.EstadoTexto = "Reintentando (10s)..."
+                if onGoldShopChanged then onGoldShopChanged() end
+                task.wait(10)
+            end
+        end
+    end)
+end
+
+-- ==============================================================================
+-- 3. MÓDULO EVENT BOSS AUTO-FARM PRO + RECOJO DE ESFERAS INDEPENDIENTE
+-- ==============================================================================
+_G.EventBoss_PausaHub = false
+
+local EventBossState = {
+    Enabled = false,
+    EsferasEnabled = false,
+    IsEventLive = false,
+    CurrentMap = 1,
+    MaxMap = 20,
+    TotalWorldMaps = 22,
+    MaxRounds = 3,
+    IsProcessing = false,
+    RunId = 0,
+    PreviousMap = 1,
+    EsferasRecolectadas = 0,
+    MetaEsferas = 7,
+    MetralletaActiva = CONFIG.MetralletaActivaAlIniciar,
+    FaseActual = "En espera"
+}
+
+local MapData = {
+    [1]  = { Bounds = { MinX = -267.0, MaxX = 217.0,  MinY = -150.0, MaxY = 156.0,  MinZ = -2319.0,  MaxZ = -1354.0 },  Bosses = { "Goblin King" } },
+    [2]  = { Bounds = { MinX = 1502.0, MaxX = 2423.0, MinY = -150.0, MaxY = 152.0,  MinZ = -2442.0,  MaxZ = -1525.0 },  Bosses = { "Giant Arachnid Buryura" } },
+    [3]  = { Bounds = { MinX = 3576.0, MaxX = 4386.0, MinY = -154.0, MaxY = 152.0,  MinZ = -2363.0,  MaxZ = -1687.0 },  Bosses = { "Igris" } },
+    [4]  = { Bounds = { MinX = 5599.0, MaxX = 6656.0, MinY = -152.0, MaxY = 176.0,  MinZ = -4412.0,  MaxZ = -3593.0 },  Bosses = { "The Leader Of The Polar Bears" } },
+    [5]  = { Bounds = { MinX = -449.0, MaxX = 464.0,  MinY = -148.0, MaxY = 158.0,  MinZ = -4565.0,  MaxZ = -3566.0 },  Bosses = { "Arch Lich" } },
+    [6]  = { Bounds = { MinX = 1727.0, MaxX = 2267.0, MinY = -149.0, MaxY = 176.0,  MinZ = -4361.0,  MaxZ = -3559.0 },  Bosses = { "Kargalgan" } },
+    [7]  = { Bounds = { MinX = 3609.0, MaxX = 4464.0, MinY = -149.0, MaxY = 158.0,  MinZ = -4349.0,  MaxZ = -3422.0 },  Bosses = { "baran" } },
+    [8]  = { Bounds = { MinX = 4643.0, MaxX = 5232.0, MinY = -555.0, MaxY = -209.0, MinZ = -7695.0,  MaxZ = -7044.0 },  Bosses = { "Beru" } },
+    [9]  = { Bounds = { MinX = -278.0, MaxX = 290.0,  MinY = -147.0, MaxY = 166.0,  MinZ = -6415.0,  MaxZ = -5640.0 },  Bosses = { "Giant Monarch" } },
+    [10] = { Bounds = { MinX = 1708.0, MaxX = 2302.0, MinY = -152.0, MaxY = 157.0,  MinZ = -6430.0,  MaxZ = -5565.0 },  Bosses = { "Monarch of Plague" } },
+    [11] = { Bounds = { MinX = 3648.0, MaxX = 4390.0, MinY = -152.0, MaxY = 183.0,  MinZ = -6459.0,  MaxZ = -5653.0 },  Bosses = { "Frostborne" } },
+    [12] = { Bounds = { MinX = 5637.0, MaxX = 6206.0, MinY = -146.0, MaxY = 157.0,  MinZ = -8511.0,  MaxZ = -7650.0 },  Bosses = { "Legia" } },
+    [13] = { Bounds = { MinX = -270.0, MaxX = 450.0,  MinY = -145.0, MaxY = 221.0,  MinZ = -8337.0,  MaxZ = -7610.0 },  Bosses = { "Silas" } },
+    [14] = { Bounds = { MinX = 1774.0, MaxX = 2245.0, MinY = -145.0, MaxY = 201.0,  MinZ = -8316.0,  MaxZ = -7604.0 },  Bosses = { "Yogumunt" } },
+    [15] = { Bounds = { MinX = 3745.0, MaxX = 4242.0, MinY = -217.0, MaxY = 164.0,  MinZ = -8842.0,  MaxZ = -7692.0 },  Bosses = { "Antares" } },
+    [16] = { Bounds = { MinX = 5661.0, MaxX = 6336.0, MinY = -166.0, MaxY = 164.0,  MinZ = -10314.0, MaxZ = -9585.0 },  Bosses = { "Ashborn" } },
+    [17] = { Bounds = { MinX = -233.0, MaxX = 261.0,  MinY = -146.0, MaxY = 165.0,  MinZ = -10333.0, MaxZ = -9757.0 },  Bosses = { "Dominion" } },
+    [18] = { Bounds = { MinX = 1657.0, MaxX = 2364.0, MinY = -148.0, MaxY = 194.0,  MinZ = -10474.0, MaxZ = -9616.0 },  Bosses = { "Absolute" } },
+    [19] = { Bounds = { MinX = 3691.0, MaxX = 4317.0, MinY = -147.0, MaxY = 158.0,  MinZ = -10496.0, MaxZ = -9738.0 },  Bosses = { "Broly" } },
+    [20] = { Bounds = { MinX = 5621.0, MaxX = 6407.0, MinY = -145.0, MaxY = 163.0,  MinZ = -12398.0, MaxZ = -11575.0 }, Bosses = { "Goku" } },
+}
+
+local Utils = {}
+function Utils.GetEnemyFolder()
+    return Workspace:FindFirstChild("Enemys") or Workspace:FindFirstChild("Enemies") or Workspace:FindFirstChild("Mobs")
+end
+
+function Utils.EstaMuerto(model)
+    if not model or typeof(model) ~= "Instance" or not model.Parent or not model:FindFirstChild("HumanoidRootPart") then return true end
+    local hum = model:FindFirstChild("Humanoid")
+    if hum then
+        if hum.Health <= 0 then return true end
+        local state = hum:GetState()
+        if state == Enum.HumanoidStateType.Dead or state == Enum.HumanoidStateType.FallingDown then return true end
+        return false
+    end
+    return true
+end
+
+function Utils.GetGUID(model)
+    if not model or typeof(model) ~= "Instance" then return nil end
+    local attr = model:GetAttribute("GUID") or model:GetAttribute("guid") or model:GetAttribute("EnemyGuid")
+    if attr then return attr end
+    local valObj = model:FindFirstChild("GUID") or model:FindFirstChild("EnemyId")
+    if valObj then return valObj.Value end
+    return model.Name
+end
+
+function Utils.GetCurrentRealHealth(model)
+    if not model then return 0 end
+    local hum = model:FindFirstChild("Humanoid")
+    if hum then return hum.Health end
+    return 0
+end
+
+function Utils.GetActualMapId()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return _G.LastSelectedMap or 1 end
+
+    local pos = root.Position
+    for id, mapInfo in pairs(MapData) do
+        local b = mapInfo.Bounds
+        if pos.X >= b.MinX and pos.X <= b.MaxX and
+           pos.Y >= b.MinY and pos.Y <= b.MaxY and
+           pos.Z >= b.MinZ and pos.Z <= b.MaxZ then
+            return id
+        end
+    end
+    return _G.LastSelectedMap or 1
+end
+
+local function LiberarPersonaje()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if root then
+        root.Anchored = false
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+    if hum then
+        hum.Sit = false
+    end
+end
+
+local metralletaBtnRef = nil
+local function RefrescarEtiquetaMetralleta()
+    if metralletaBtnRef and metralletaBtnRef.Parent then
+        if EventBossState.MetralletaActiva then
+            metralletaBtnRef.Text = "Metralleta: ON (clic sincronizar)"
+            metralletaBtnRef.TextColor3 = Color3.fromRGB(95, 225, 130)
+        else
+            metralletaBtnRef.Text = "Metralleta: OFF (clic sincronizar)"
+            metralletaBtnRef.TextColor3 = Color3.fromRGB(235, 110, 110)
+        end
+    end
+end
+
+local ignorarProximoK = false
+local function PresionarTeclaMetralleta()
+    ignorarProximoK = true
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, CONFIG.TeclaMetralleta, false, game)
+        task.wait(0.05)
+        VirtualInputManager:SendKeyEvent(false, CONFIG.TeclaMetralleta, false, game)
+    end)
+    task.delay(0.2, function()
+        ignorarProximoK = false
+    end)
+end
+
+local function SafeUpdateStatus(text)
+    pcall(function() print("[EVENT BOSS]: " .. text) end)
+end
+
+local function ActivarMetralleta()
+    if not EventBossState.Enabled then return end
+    if not EventBossState.MetralletaActiva then
+        EventBossState.MetralletaActiva = true
+        RefrescarEtiquetaMetralleta()
+        PresionarTeclaMetralleta()
+        task.wait(0.1)
+        SafeUpdateStatus("Metralleta ACTIVADA")
+    else
+        RefrescarEtiquetaMetralleta()
+    end
+end
+
+local function DesactivarMetralleta(forzar)
+    if not EventBossState.Enabled and not forzar then return end
+    if EventBossState.MetralletaActiva then
+        EventBossState.MetralletaActiva = false
+        RefrescarEtiquetaMetralleta()
+        PresionarTeclaMetralleta()
+        task.wait(0.15)
+        SafeUpdateStatus("Metralleta DESACTIVADA")
+    else
+        EventBossState.MetralletaActiva = false
+        RefrescarEtiquetaMetralleta()
+    end
+end
+
+local function GetValidBosses(currentMapID)
+    local bosses = {}
+    local fld = Utils.GetEnemyFolder()
+    local candidates = fld and fld:GetChildren() or Workspace:GetChildren()
+    local char = LocalPlayer.Character
+    local myPos = char and char:GetPivot().Position or Vector3.zero
+
+    for _, mob in ipairs(candidates) do
+        if not mob:IsA("Model") or mob == char then continue end
+        if not mob:FindFirstChild("HumanoidRootPart") then continue end
+        if Utils.EstaMuerto(mob) then continue end
+
+        local pos = mob:GetPivot().Position
+        if pos.Y < -50 or pos.Y > 5000 then continue end
+
+        local isInsideBounds = false
+        local mapInfo = MapData[currentMapID]
+
+        if mapInfo then
+            local b = mapInfo.Bounds
+            isInsideBounds = pos.X >= b.MinX and pos.X <= b.MaxX and
+                             pos.Y >= b.MinY and pos.Y <= b.MaxY and
+                             pos.Z >= b.MinZ and pos.Z <= b.MaxZ
+        else
+            if char then isInsideBounds = (pos - myPos).Magnitude <= 1500 end
+        end
+
+        if not isInsideBounds then continue end
+
+        local isBoss = false
+        local mobNameLower = string.lower(mob.Name)
+
+        if string.find(mobNameLower, "pumpkin") or string.find(mobNameLower, "event") or string.find(mobNameLower, "cake") then
+            isBoss = true
+        elseif mapInfo then
+            for _, expectedName in ipairs(mapInfo.Bosses) do
+                if string.find(mobNameLower, string.lower(expectedName), 1, true) then
+                    isBoss = true
+                    break
+                end
+            end
+        end
+
+        if not isBoss then
+            if mob:GetAttribute("IsBoss") or mob:GetAttribute("isBoss") or mob:GetAttribute("Boss") or string.find(mobNameLower, "boss") then
+                isBoss = true
+            elseif mob:GetAttribute("EnemyType") == "Boss" or mob:GetAttribute("EnemyType") == "EventBoss" then
+                isBoss = true
+            end
+        end
+
+        if isBoss then table.insert(bosses, mob) end
+    end
+    return bosses
+end
+
+-- Sistema de Esferas
+local DragonBallSystem = {}
+
+function DragonBallSystem.GetTargetCFrame(instance)
+    if instance:IsA("BasePart") then
+        return instance.CFrame
+    elseif instance:IsA("Model") then
+        return instance:GetPivot()
+    end
+    return nil
+end
+
+function DragonBallSystem.EstaDentroDelMapa(pos, rootPos, mapId)
+    local mapInfo = mapId and MapData[mapId]
+    if mapInfo and mapInfo.Bounds then
+        local b = mapInfo.Bounds
+        return pos.X >= (b.MinX - 300) and pos.X <= (b.MaxX + 300) and
+               pos.Y >= (b.MinY - 200) and pos.Y <= (b.MaxY + 300) and
+               pos.Z >= (b.MinZ - 300) and pos.Z <= (b.MaxZ + 300)
+    end
+    return (pos - rootPos).Magnitude <= 1800
+end
+
+function DragonBallSystem.BuscarEsferas(mapId, ignoradas)
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local rootPos = root and root.Position or Vector3.zero
+
+    local resultados = {}
+    local vistos = {}
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if string.match(obj.Name, "^DragonBall_[1-7]$") and (obj:IsA("Model") or obj:IsA("BasePart")) then
+            if not (ignoradas and ignoradas[obj]) then
+                local parentIsDB = obj.Parent and string.match(obj.Parent.Name, "^DragonBall_[1-7]$")
+                if not parentIsDB and not vistos[obj] then
+                    local cf = DragonBallSystem.GetTargetCFrame(obj)
+                    if cf and DragonBallSystem.EstaDentroDelMapa(cf.Position, rootPos, mapId) then
+                        vistos[obj] = true
+                        table.insert(resultados, {
+                            obj = obj,
+                            name = obj.Name,
+                            cframe = cf,
+                            distance = (cf.Position - rootPos).Magnitude
+                        })
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(resultados, function(a, b)
+        return a.distance < b.distance
+    end)
+
+    return resultados
+end
+
+function DragonBallSystem.ActivarInteraccion(targetObj, targetPos)
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") then
+            local parent = desc.Parent
+            local cf = parent and DragonBallSystem.GetTargetCFrame(parent)
+            if desc:IsDescendantOf(targetObj) or (cf and (cf.Position - targetPos).Magnitude <= 30) then
+                pcall(function()
+                    desc.RequiresLineOfSight = false
+                    desc.HoldDuration = 0
+                    if fireproximityprompt then
+                        fireproximityprompt(desc)
+                    else
+                        desc:InputHoldBegin()
+                        task.wait(0.05)
+                        desc:InputHoldEnd()
+                    end
+                end)
+            end
+        elseif desc:IsA("ClickDetector") then
+            local parent = desc.Parent
+            local cf = parent and DragonBallSystem.GetTargetCFrame(parent)
+            if desc:IsDescendantOf(targetObj) or (cf and (cf.Position - targetPos).Magnitude <= 30) then
+                pcall(function()
+                    if fireclickdetector then
+                        fireclickdetector(desc)
+                    end
+                end)
+            end
+        end
+    end
+
+    local slotId = targetObj:GetAttribute("slotId") or tonumber(targetObj.Parent and targetObj.Parent.Name)
+    local roundId = targetObj:GetAttribute("roundId")
+    if slotId and roundId then
+        pcall(function()
+            local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+            local collectRemote = remotes and remotes:FindFirstChild("CollectDragonBall")
+            if collectRemote then
+                collectRemote:InvokeServer({
+                    featureId = 900001,
+                    slotId = slotId,
+                    roundId = roundId
+                })
+            end
+        end)
+    end
+end
+
+function DragonBallSystem.RecogerUnaEsfera(item)
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (root and item and item.obj and item.obj.Parent) then return false end
+
+    LiberarPersonaje()
+    root.CFrame = item.cframe + Vector3.new(0, 1.5, 0)
+    root.AssemblyLinearVelocity = Vector3.zero
+    task.wait(0.25)
+
+    local inicio = tick()
+    local intento = 0
+    while item.obj and item.obj.Parent and (tick() - inicio) < 6.0 do
+        intento += 1
+        if intento % 2 == 1 and root and root.Parent then
+            LiberarPersonaje()
+            local cfActual = DragonBallSystem.GetTargetCFrame(item.obj) or item.cframe
+            root.CFrame = cfActual + Vector3.new(0, 1.5, 0)
+            root.AssemblyLinearVelocity = Vector3.zero
+        end
+
+        DragonBallSystem.ActivarInteraccion(item.obj, item.cframe.Position)
+        task.wait(0.25)
+    end
+
+    return (not item.obj or not item.obj.Parent)
+end
+
+-- ==============================================================================
+-- INTERFACES DE USUARIO (PANEL DE ESFERAS + PANEL DE CONTROL UNIFICADO)
+-- ==============================================================================
+local function LimpiarGuiPrevia(nombre)
+    pcall(function()
+        if CoreGui:FindFirstChild(nombre) then CoreGui[nombre]:Destroy() end
+    end)
+    if playerGui:FindFirstChild(nombre) then
+        playerGui[nombre]:Destroy()
+    end
+end
+
+LimpiarGuiPrevia("DragonBallFinderUI")
+LimpiarGuiPrevia("StandaloneEventBossMinimal")
+LimpiarGuiPrevia("ASH_ControlPanelUI")
+
+-- A) UI de Esferas (Visible solo si Auto-Esferas está ON o se abre con [B])
+local dbScreenGui = Instance.new("ScreenGui")
+dbScreenGui.Name = "DragonBallFinderUI"
+dbScreenGui.ResetOnSpawn = false
+dbScreenGui.DisplayOrder = 999998
+dbScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+if not pcall(function() dbScreenGui.Parent = CoreGui end) then dbScreenGui.Parent = playerGui end
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 235, 0, 198)
+mainFrame.Position = UDim2.new(1, -250, 0.5, -99)
+mainFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 29)
+mainFrame.BorderSizePixel = 0
+mainFrame.Visible = CONFIG.ActivarEsferasAlIniciar
+mainFrame.Parent = dbScreenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 8)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(48, 52, 62)
+stroke.Thickness = 1
+stroke.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 26)
+topBar.BackgroundColor3 = Color3.fromRGB(32, 35, 42)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 8)
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -52, 1, 0)
+titleLabel.Position = UDim2.new(0, 8, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "Esferas • Oleada [B]"
+titleLabel.TextColor3 = Color3.fromRGB(240, 240, 245)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 11
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0, 20, 0, 20)
+resetBtn.Position = UDim2.new(1, -46, 0, 3)
+resetBtn.BackgroundColor3 = Color3.fromRGB(50, 55, 65)
+resetBtn.Text = "↺"
+resetBtn.TextColor3 = Color3.fromRGB(220, 225, 235)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 12
+resetBtn.Parent = topBar
+Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 4)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 20, 0, 20)
+closeBtn.Position = UDim2.new(1, -23, 0, 3)
+closeBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 55)
+closeBtn.Text = "×"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+local statsBox = Instance.new("Frame")
+statsBox.Size = UDim2.new(1, -12, 0, 58)
+statsBox.Position = UDim2.new(0, 6, 0, 30)
+statsBox.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+statsBox.BorderSizePixel = 0
+statsBox.Parent = mainFrame
+Instance.new("UICorner", statsBox).CornerRadius = UDim.new(0, 6)
+
+local waveCounterLabel = Instance.new("TextLabel")
+waveCounterLabel.Size = UDim2.new(1, -8, 0, 16)
+waveCounterLabel.Position = UDim2.new(0, 4, 0, 2)
+waveCounterLabel.BackgroundTransparency = 1
+waveCounterLabel.Text = "Cogidas: 0/7  •  Faltan: 7"
+waveCounterLabel.TextColor3 = Color3.fromRGB(255, 195, 65)
+waveCounterLabel.Font = Enum.Font.GothamBold
+waveCounterLabel.TextSize = 12
+waveCounterLabel.Parent = statsBox
+
+local mapStatusLabel = Instance.new("TextLabel")
+mapStatusLabel.Size = UDim2.new(1, -8, 0, 13)
+mapStatusLabel.Position = UDim2.new(0, 4, 0, 18)
+mapStatusLabel.BackgroundTransparency = 1
+mapStatusLabel.Text = "M1: 0 esfera(s) en mapa"
+mapStatusLabel.TextColor3 = Color3.fromRGB(165, 170, 180)
+mapStatusLabel.Font = Enum.Font.Gotham
+mapStatusLabel.TextSize = 10
+mapStatusLabel.Parent = statsBox
+
+local phaseStatusLabel = Instance.new("TextLabel")
+phaseStatusLabel.Size = UDim2.new(1, -8, 0, 13)
+phaseStatusLabel.Position = UDim2.new(0, 4, 0, 31)
+phaseStatusLabel.BackgroundTransparency = 1
+phaseStatusLabel.Text = "Estado: En espera"
+phaseStatusLabel.TextColor3 = Color3.fromRGB(120, 195, 255)
+phaseStatusLabel.Font = Enum.Font.Gotham
+phaseStatusLabel.TextSize = 9
+phaseStatusLabel.Parent = statsBox
+
+local metralletaSyncBtn = Instance.new("TextButton")
+metralletaSyncBtn.Size = UDim2.new(1, -8, 0, 13)
+metralletaSyncBtn.Position = UDim2.new(0, 4, 0, 44)
+metralletaSyncBtn.BackgroundTransparency = 1
+metralletaSyncBtn.Text = "Metralleta: OFF (clic sincronizar)"
+metralletaSyncBtn.TextColor3 = Color3.fromRGB(235, 110, 110)
+metralletaSyncBtn.Font = Enum.Font.GothamBold
+metralletaSyncBtn.TextSize = 9
+metralletaSyncBtn.Parent = statsBox
+metralletaBtnRef = metralletaSyncBtn
+RefrescarEtiquetaMetralleta()
+
+metralletaSyncBtn.MouseButton1Click:Connect(function()
+    EventBossState.MetralletaActiva = not EventBossState.MetralletaActiva
+    RefrescarEtiquetaMetralleta()
+end)
+
+local scanBtn = Instance.new("TextButton")
+scanBtn.Size = UDim2.new(0.48, -6, 0, 24)
+scanBtn.Position = UDim2.new(0, 6, 0, 92)
+scanBtn.BackgroundColor3 = Color3.fromRGB(45, 125, 210)
+scanBtn.Text = "Escanear"
+scanBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+scanBtn.Font = Enum.Font.GothamBold
+scanBtn.TextSize = 11
+scanBtn.Parent = mainFrame
+Instance.new("UICorner", scanBtn).CornerRadius = UDim.new(0, 5)
+
+local collectAllBtn = Instance.new("TextButton")
+collectAllBtn.Size = UDim2.new(0.52, -8, 0, 24)
+collectAllBtn.Position = UDim2.new(0.48, 2, 0, 92)
+collectAllBtn.BackgroundColor3 = Color3.fromRGB(220, 125, 30)
+collectAllBtn.Text = "Coger Todas"
+collectAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+collectAllBtn.Font = Enum.Font.GothamBold
+collectAllBtn.TextSize = 11
+collectAllBtn.Parent = mainFrame
+Instance.new("UICorner", collectAllBtn).CornerRadius = UDim.new(0, 5)
+
+local scrollFrame = Instance.new("ScrollingFrame")
+scrollFrame.Size = UDim2.new(1, -12, 1, -126)
+scrollFrame.Position = UDim2.new(0, 6, 0, 120)
+scrollFrame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+scrollFrame.BorderSizePixel = 0
+scrollFrame.ScrollBarThickness = 3
+scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+scrollFrame.Parent = mainFrame
+Instance.new("UICorner", scrollFrame).CornerRadius = UDim.new(0, 5)
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 3)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = scrollFrame
+
+local listPadding = Instance.new("UIPadding")
+listPadding.PaddingTop = UDim.new(0, 3)
+listPadding.PaddingBottom = UDim.new(0, 3)
+listPadding.PaddingLeft = UDim.new(0, 4)
+listPadding.PaddingRight = UDim.new(0, 4)
+listPadding.Parent = scrollFrame
+
+local emptyLabel = Instance.new("TextLabel")
+emptyLabel.Size = UDim2.new(1, 0, 1, 0)
+emptyLabel.BackgroundTransparency = 1
+emptyLabel.Text = "Sin esferas aquí"
+emptyLabel.TextColor3 = Color3.fromRGB(115, 120, 130)
+emptyLabel.Font = Enum.Font.Gotham
+emptyLabel.TextSize = 10
+emptyLabel.Parent = scrollFrame
+
+local function HacerArrastrable(handle, targetFrame)
+    local dragging, dragInput, dragStart, startPos
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = targetFrame.Position
+        end
+    end)
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
+HacerArrastrable(topBar, mainFrame)
+
+local function ActualizarUIEsferas(mapIdOverride, estadoTexto)
+    if estadoTexto then
+        EventBossState.FaseActual = estadoTexto
+    end
+
+    for _, child in ipairs(scrollFrame:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
+
+    local mapId = mapIdOverride or Utils.GetActualMapId()
+    local currentResults = DragonBallSystem.BuscarEsferas(mapId)
+
+    local cogidas = EventBossState.EsferasRecolectadas
+    local faltan = math.max(0, EventBossState.MetaEsferas - cogidas)
+
+    waveCounterLabel.Text = string.format("Cogidas: %d/%d  •  Faltan: %d", cogidas, EventBossState.MetaEsferas, faltan)
+    waveCounterLabel.TextColor3 = (faltan == 0) and Color3.fromRGB(80, 220, 120) or Color3.fromRGB(255, 195, 65)
+    mapStatusLabel.Text = string.format("M%s: %d esfera(s) en mapa", tostring(mapId), #currentResults)
+    phaseStatusLabel.Text = EventBossState.FaseActual
+    RefrescarEtiquetaMetralleta()
+
+    emptyLabel.Visible = (#currentResults == 0)
+
+    for i, item in ipairs(currentResults) do
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 20)
+        row.BackgroundColor3 = Color3.fromRGB(28, 31, 38)
+        row.LayoutOrder = i
+        row.Parent = scrollFrame
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
+
+        local shortName = string.gsub(item.name, "DragonBall_", "Esfera #")
+        local infoLabel = Instance.new("TextLabel")
+        infoLabel.Size = UDim2.new(1, -48, 1, 0)
+        infoLabel.Position = UDim2.new(0, 6, 0, 0)
+        infoLabel.BackgroundTransparency = 1
+        infoLabel.Text = string.format("%s (%.0fm)", shortName, item.distance)
+        infoLabel.TextColor3 = Color3.fromRGB(225, 225, 230)
+        infoLabel.Font = Enum.Font.Gotham
+        infoLabel.TextSize = 10
+        infoLabel.TextXAlignment = Enum.TextXAlignment.Left
+        infoLabel.Parent = row
+
+        local tpBtn = Instance.new("TextButton")
+        tpBtn.Size = UDim2.new(0, 40, 0, 16)
+        tpBtn.Position = UDim2.new(1, -43, 0.5, -8)
+        tpBtn.BackgroundColor3 = Color3.fromRGB(40, 175, 95)
+        tpBtn.Text = "Coger"
+        tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        tpBtn.Font = Enum.Font.GothamBold
+        tpBtn.TextSize = 9
+        tpBtn.Parent = row
+        Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 3)
+
+        tpBtn.MouseButton1Click:Connect(function()
+            task.spawn(function()
+                local estabaActiva = EventBossState.MetralletaActiva
+                DesactivarMetralleta()
+                if DragonBallSystem.RecogerUnaEsfera(item) then
+                    EventBossState.EsferasRecolectadas += 1
+                end
+                if estabaActiva then ActivarMetralleta() end
+                ActualizarUIEsferas()
+            end)
+        end)
+    end
+
+    scrollFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 6)
+    return currentResults
+end
+
+local function ReclamarTodasLasExistentesEnMapa(mapId)
+    DesactivarMetralleta()
+    LiberarPersonaje()
+
+    local ignoradas = {}
+    local recogidasEnEsteMapa = 0
+
+    while ScriptSigueActivo() do
+        local pendientes = DragonBallSystem.BuscarEsferas(mapId, ignoradas)
+        ActualizarUIEsferas(mapId, string.format("M%d • Reclamando (%d en mapa)", mapId, #pendientes))
+
+        if #pendientes == 0 then
+            break
+        end
+
+        local objetivo = pendientes[1]
+        SafeUpdateStatus("Reclamando " .. objetivo.name .. " en M" .. mapId .. "...")
+
+        local exito = DragonBallSystem.RecogerUnaEsfera(objetivo)
+        if exito then
+            recogidasEnEsteMapa += 1
+            EventBossState.EsferasRecolectadas += 1
+            ActualizarUIEsferas(mapId, string.format("M%d • ¡%s reclamada!", mapId, objetivo.name))
+            task.wait(0.2)
+        else
+            warn("[ESFERAS] No se pudo reclamar tras varios intentos:", objetivo.name)
+            ignoradas[objetivo.obj] = true
+        end
+    end
+
+    return recogidasEnEsteMapa
+end
+
+collectAllBtn.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        local mapId = Utils.GetActualMapId()
+        local estabaActiva = EventBossState.MetralletaActiva
+        ReclamarTodasLasExistentesEnMapa(mapId)
+        if estabaActiva then ActivarMetralleta() end
+        ActualizarUIEsferas(mapId, "Recojo manual completado")
+    end)
+end)
+
+scanBtn.MouseButton1Click:Connect(function()
+    ActualizarUIEsferas(nil, "Escaneo manual")
+end)
+
+resetBtn.MouseButton1Click:Connect(function()
+    EventBossState.EsferasRecolectadas = 0
+    ActualizarUIEsferas(nil, "Contador reiniciado")
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    mainFrame.Visible = false
+end)
+
+-- ==============================================================================
+-- MOTOR AURA, TELEPORT Y RUTA EVENT BOSS
+-- ==============================================================================
+local function CastAuraDamage(bosses)
+    if not EventBossState.MetralletaActiva then return end
+    local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    if not Remotes then return end
+
+    for _, boss in ipairs(bosses) do
+        local guid = Utils.GetGUID(boss)
+        if guid then
+            task.spawn(function()
+                pcall(function() if Remotes:FindFirstChild("ClickEnemy") then Remotes.ClickEnemy:InvokeServer({ ["enemyGuid"] = guid, ["enemyCharacter"] = boss }) end end)
+                pcall(function()
+                    if Remotes:FindFirstChild("PlayerClickAttackSkill") then
+                        Remotes.PlayerClickAttackSkill:FireServer({ ["attackEnemyGUID"] = guid })
+                        Remotes.PlayerClickAttackSkill:FireServer({ ["autoClickEnemyGUID"] = guid })
+                    end
+                    if Remotes:FindFirstChild("PlayerClickAttack") then
+                        Remotes.PlayerClickAttack:FireServer({ ["attackEnemyGUID"] = guid })
+                    end
+                end)
+                pcall(function()
+                    local heroesFolder = Workspace:FindFirstChild("Heros") or Workspace:FindFirstChild("Heroes")
+                    if heroesFolder then
+                        local myHeroes = heroesFolder:FindFirstChild("Hero_" .. tostring(LocalPlayer.UserId))
+                        if myHeroes then
+                            for _, hero in pairs(myHeroes:GetChildren()) do
+                                local hGuid = Utils.GetGUID(hero)
+                                if hGuid and Remotes:FindFirstChild("HeroUseSkill") then
+                                    Remotes.HeroUseSkill:FireServer({{ ["heroGuid"] = hGuid, ["attackType"] = math.random(1, 3), ["userId"] = LocalPlayer.UserId, ["enemyGuid"] = guid }})
+                                end
+                            end
+                        end
+                    end
+                end)
+            end)
+        end
+    end
+end
+
+local function TeleportarAMapa(targetMapId, activarMetralletaAlLlegar)
+    if not EventBossState.Enabled then return end
+    if not activarMetralletaAlLlegar then
+        DesactivarMetralleta()
+    end
+    LiberarPersonaje()
+
+    pcall(function()
+        ReplicatedStorage.Remotes.LocalPlayerTeleport:FireServer({ ["mapId"] = 50000 + targetMapId })
+    end)
+    _G.LastSelectedMap = targetMapId
+    task.wait(2.5)
+    LiberarPersonaje()
+
+    if activarMetralletaAlLlegar and EventBossState.Enabled then
+        ActivarMetralleta()
+    end
+end
+
+local function IniciarRutaAura()
+    if EventBossState.IsProcessing or not EventBossState.Enabled then return end
+    EventBossState.IsProcessing = true
+    EventBossState.RunId += 1
+    local currentRunId = EventBossState.RunId
+
+    EventBossState.CurrentMap = 1
+    local currentRound = 1
+    local ultimoMapaRevisado = 0
+
+    local function EjecucionValida()
+        return EventBossState.Enabled and ScriptSigueActivo() and EventBossState.RunId == currentRunId
+    end
+
+    task.spawn(function()
+        if CONFIG.PausarHubExterno then
+            _G.EventBoss_PausaHub = true
+        end
+        EventBossState.PreviousMap = Utils.GetActualMapId()
+        print("[EVENT BOSS] Mapa original guardado: M" .. EventBossState.PreviousMap)
+
+        ActualizarUIEsferas(EventBossState.PreviousMap, "Preparando ruta (3s)...")
+        task.wait(3)
+
+        -- FASE 1: EVENTO DE BOSS ACTIVO (MAPAS 1 A 20)
+        while EventBossState.IsEventLive and EjecucionValida() and currentRound <= EventBossState.MaxRounds do
+            while EventBossState.IsEventLive and EjecucionValida() and EventBossState.CurrentMap <= EventBossState.MaxMap do
+                local mapId = EventBossState.CurrentMap
+                local mapActualDelJugador = Utils.GetActualMapId()
+
+                if mapActualDelJugador == mapId or _G.LastSelectedMap == mapId then
+                    SafeUpdateStatus("[R" .. currentRound .. "] Ya en M" .. mapId .. ". Metralleta activa...")
+                    _G.LastSelectedMap = mapId
+                    ActivarMetralleta()
+                    task.wait(0.4)
+                else
+                    SafeUpdateStatus("[R" .. currentRound .. "] Viajando a M" .. mapId .. "...")
+                    ActualizarUIEsferas(mapId, string.format("M%d • Viajando (Boss)", mapId))
+                    TeleportarAMapa(mapId, true)
+                end
+
+                ActualizarUIEsferas(mapId, string.format("M%d • Boss (Metralleta ON)", mapId))
+
+                local mapaLimpio = false
+                local ticksSinJefes = 0
+                local bossHealthCache = {}
+                local limiteTicks = (mapId == 19 or mapId == 20) and 180 or 90
+
+                while not mapaLimpio and EventBossState.IsEventLive and EjecucionValida() do
+                    local char = LocalPlayer.Character
+                    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+                    local bosses = GetValidBosses(mapId)
+
+                    if #bosses == 0 then
+                        LiberarPersonaje()
+                        ticksSinJefes = ticksSinJefes + 1
+                        if ticksSinJefes % 10 == 0 then
+                            SafeUpdateStatus("Buscando Jefes M" .. mapId .. " (" .. string.format("%.0f", (limiteTicks / 10) - (ticksSinJefes * 0.1)) .. "s)")
+                        end
+
+                        if ticksSinJefes >= limiteTicks then
+                            mapaLimpio = true
+                            SafeUpdateStatus("[OK] Tiempo/Jefes completados en M" .. mapId .. ".")
+                            break
+                        end
+                    else
+                        ticksSinJefes = 0
+                        if myRoot and bosses[1]:FindFirstChild("HumanoidRootPart") then
+                            myRoot.Anchored = true
+                            myRoot.CFrame = bosses[1].HumanoidRootPart.CFrame * CFrame.new(0, 3, -10)
+                            myRoot.CFrame = CFrame.lookAt(myRoot.Position, bosses[1].HumanoidRootPart.Position)
+                            myRoot.AssemblyLinearVelocity = Vector3.zero
+                            task.wait(0.25)
+                            myRoot.Anchored = false
+                        end
+
+                        CastAuraDamage(bosses)
+
+                        for _, b in ipairs(bosses) do
+                            local hp = Utils.GetCurrentRealHealth(b)
+                            if not bossHealthCache[b] then
+                                bossHealthCache[b] = { hp = hp, ticks = 0 }
+                            else
+                                if bossHealthCache[b].hp == hp then
+                                    bossHealthCache[b].ticks = bossHealthCache[b].ticks + 1
+                                    if bossHealthCache[b].ticks > 30 then
+                                        pcall(function()
+                                            if b:FindFirstChild("HumanoidRootPart") then
+                                                b.HumanoidRootPart.CFrame = CFrame.new(0, -50000, 0)
+                                            end
+                                            b:Destroy()
+                                        end)
+                                    end
+                                else
+                                    bossHealthCache[b].hp = hp
+                                    bossHealthCache[b].ticks = 0
+                                end
+                            end
+                        end
+                    end
+                    task.wait(0.1)
+                end
+
+                LiberarPersonaje()
+
+                -- Solo recoge esferas del mapa si Auto-Esferas está activado
+                if EjecucionValida() then
+                    if EventBossState.EsferasEnabled then
+                        DesactivarMetralleta()
+                        ActualizarUIEsferas(mapId, string.format("M%d • Escaneando esferas...", mapId))
+                        ReclamarTodasLasExistentesEnMapa(mapId)
+                    end
+                    ultimoMapaRevisado = mapId
+                end
+
+                EventBossState.CurrentMap = EventBossState.CurrentMap + 1
+            end
+
+            if EventBossState.IsEventLive and EjecucionValida() then
+                if currentRound < EventBossState.MaxRounds then
+                    currentRound = currentRound + 1
+                    EventBossState.CurrentMap = 1
+                    SafeUpdateStatus("[REINICIANDO] a M1 (Ronda " .. currentRound .. ")...")
+                    task.wait(2)
+                else
+                    break
+                end
+            end
+        end
+
+        -- FASE 2: BARRIDO POST-EVENTO (SOLO SI AUTO-ESFERAS ESTÁ ACTIVADO)
+        if EjecucionValida() and EventBossState.EsferasEnabled and EventBossState.EsferasRecolectadas < EventBossState.MetaEsferas then
+            DesactivarMetralleta()
+            LiberarPersonaje()
+
+            local function RevisarMapaSoloEsferas(mId, etiquetaFase)
+                if not EjecucionValida() or not EventBossState.EsferasEnabled then return end
+                if EventBossState.EsferasRecolectadas >= EventBossState.MetaEsferas then return end
+
+                DesactivarMetralleta()
+                ActualizarUIEsferas(mId, string.format("%s • M%d (Metralleta OFF)", etiquetaFase, mId))
+
+                if Utils.GetActualMapId() ~= mId then
+                    TeleportarAMapa(mId, false)
+                else
+                    LiberarPersonaje()
+                    task.wait(0.8)
+                end
+
+                task.wait(0.5)
+                ReclamarTodasLasExistentesEnMapa(mId)
+            end
+
+            SafeUpdateStatus("Evento finalizado. Completando búsqueda (" .. EventBossState.EsferasRecolectadas .. "/7) con metralleta OFF...")
+
+            local inicioRestantes = math.max(1, ultimoMapaRevisado + 1)
+            for mId = inicioRestantes, EventBossState.TotalWorldMaps do
+                if not EjecucionValida() or not EventBossState.EsferasEnabled or EventBossState.EsferasRecolectadas >= EventBossState.MetaEsferas then break end
+                RevisarMapaSoloEsferas(mId, "Completando ruta")
+            end
+
+            if EjecucionValida() and EventBossState.EsferasEnabled and EventBossState.EsferasRecolectadas < EventBossState.MetaEsferas then
+                for _, mId in ipairs({ 19, 20 }) do
+                    if not EjecucionValida() or not EventBossState.EsferasEnabled or EventBossState.EsferasRecolectadas >= EventBossState.MetaEsferas then break end
+                    RevisarMapaSoloEsferas(mId, "Revisión 19-20")
+                end
+            end
+
+            if EjecucionValida() and EventBossState.EsferasEnabled and EventBossState.EsferasRecolectadas < EventBossState.MetaEsferas then
+                for mId = 1, 18 do
+                    if not EjecucionValida() or not EventBossState.EsferasEnabled or EventBossState.EsferasRecolectadas >= EventBossState.MetaEsferas then break end
+                    RevisarMapaSoloEsferas(mId, "Barrido M1-18")
+                end
+            end
+        end
+
+        -- FASE 3: REGRESAR AL MAPA ORIGINAL Y REANUDAR RAIDS
+        if EventBossState.RunId == currentRunId then
+            EventBossState.IsProcessing = false
+        end
+
+        LiberarPersonaje()
+
+        if EjecucionValida() then
+            SafeUpdateStatus("Ruta Event Boss terminada. Volviendo a M" .. EventBossState.PreviousMap .. "...")
+
+            if Utils.GetActualMapId() ~= EventBossState.PreviousMap then
+                TeleportarAMapa(EventBossState.PreviousMap, true)
+            else
+                ActivarMetralleta()
+            end
+
+            ActualizarUIEsferas(EventBossState.PreviousMap, "Metralleta ON • Raids reanudadas")
+            _G.EventBoss_PausaHub = false
+        else
+            _G.EventBoss_PausaHub = false
+        end
+    end)
+end
+
+local onEventBossChanged = nil
+local function SetEventBossEnabled(estado)
+    if EventBossState.Enabled == estado then return end
+    EventBossState.Enabled = estado
+    if onEventBossChanged then onEventBossChanged() end
+
+    if estado then
+        if EventBossState.IsEventLive then
+            IniciarRutaAura()
+        else
+            ActualizarUIEsferas(nil, "Esperando inicio de Evento...")
+        end
+    else
+        EventBossState.RunId += 1
+        EventBossState.IsProcessing = false
+        LiberarPersonaje()
+        DesactivarMetralleta(true)
+        _G.EventBoss_PausaHub = false
+        ActualizarUIEsferas(nil, "Event Boss apagado")
+    end
+end
+
+local onEsferasChanged = nil
+local function SetEsferasEnabled(estado)
+    if EventBossState.EsferasEnabled == estado then return end
+    EventBossState.EsferasEnabled = estado
+    if onEsferasChanged then onEsferasChanged() end
+
+    mainFrame.Visible = estado
+    if estado then
+        ActualizarUIEsferas(nil, EventBossState.Enabled and EventBossState.FaseActual or "Auto-Esferas listo")
+    end
+end
+
+-- Interceptor del servidor para Event Boss
+task.spawn(function()
+    local EventRemotes = ReplicatedStorage:WaitForChild("EventBossRemotes", 10)
+    if EventRemotes then
+        local stateEvent = EventRemotes:WaitForChild("State", 5)
+        local getStateFunc = EventRemotes:WaitForChild("GetState", 5)
+
+        local function HandleEventState(data)
+            if not ScriptSigueActivo() then return end
+            if type(data) == "table" then
+                if data.Active and data.Phase == "Live" then
+                    if not EventBossState.IsEventLive then
+                        EventBossState.IsEventLive = true
+                        EventBossState.EsferasRecolectadas = 0
+                        ActualizarUIEsferas(nil, "Nueva oleada iniciada")
+                        if EventBossState.Enabled then IniciarRutaAura() end
+                    end
+                else
+                    if EventBossState.IsEventLive then
+                        EventBossState.IsEventLive = false
+                        if EventBossState.Enabled and EventBossState.EsferasEnabled then
+                            DesactivarMetralleta()
+                            SafeUpdateStatus("Tiempo de Boss finalizado. Completando búsqueda de esferas...")
+                        end
+                    end
+                end
+            end
+        end
+
+        if stateEvent then stateEvent.OnClientEvent:Connect(function(data) pcall(function() HandleEventState(data) end) end) end
+        if getStateFunc then
+            local success, currentState = pcall(function() return getStateFunc:InvokeServer() end)
+            if success and currentState then HandleEventState(currentState) end
+        end
+    end
+end)
+
+-- ==============================================================================
+-- 4. PANEL DE CONTROL UNIFICADO (4 MÓDULOS INDEPENDIENTES)
+-- ==============================================================================
+local ctrlGui = Instance.new("ScreenGui")
+ctrlGui.Name = "ASH_ControlPanelUI"
+ctrlGui.ResetOnSpawn = false
+ctrlGui.DisplayOrder = 999999
+ctrlGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+if not pcall(function() ctrlGui.Parent = CoreGui end) then ctrlGui.Parent = playerGui end
+
+local ctrlFrame = Instance.new("Frame")
+ctrlFrame.Name = "ControlPanel"
+ctrlFrame.Size = UDim2.new(0, 225, 0, 152)
+ctrlFrame.Position = UDim2.new(0, 16, 0.5, -76)
+ctrlFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 27)
+ctrlFrame.BorderSizePixel = 0
+ctrlFrame.Parent = ctrlGui
+Instance.new("UICorner", ctrlFrame).CornerRadius = UDim.new(0, 8)
+
+local ctrlStroke = Instance.new("UIStroke")
+ctrlStroke.Color = Color3.fromRGB(52, 57, 68)
+ctrlStroke.Thickness = 1
+ctrlStroke.Parent = ctrlFrame
+
+local ctrlTop = Instance.new("Frame")
+ctrlTop.Size = UDim2.new(1, 0, 0, 26)
+ctrlTop.BackgroundColor3 = Color3.fromRGB(30, 33, 40)
+ctrlTop.BorderSizePixel = 0
+ctrlTop.Parent = ctrlFrame
+Instance.new("UICorner", ctrlTop).CornerRadius = UDim.new(0, 8)
+
+local ctrlTitle = Instance.new("TextLabel")
+ctrlTitle.Size = UDim2.new(1, -12, 1, 0)
+ctrlTitle.Position = UDim2.new(0, 8, 0, 0)
+ctrlTitle.BackgroundTransparency = 1
+ctrlTitle.Text = "ASH Módulos  [LCtrl]"
+ctrlTitle.TextColor3 = Color3.fromRGB(240, 242, 248)
+ctrlTitle.Font = Enum.Font.GothamBold
+ctrlTitle.TextSize = 11
+ctrlTitle.TextXAlignment = Enum.TextXAlignment.Left
+ctrlTitle.Parent = ctrlTop
+
+HacerArrastrable(ctrlTop, ctrlFrame)
+
+local function CrearFilaModulo(orden, titulo, subtituloInicial)
+    local yPos = 30 + (orden - 1) * 29
+
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -12, 0, 25)
+    row.Position = UDim2.new(0, 6, 0, yPos)
+    row.BackgroundColor3 = Color3.fromRGB(27, 30, 37)
+    row.BorderSizePixel = 0
+    row.Parent = ctrlFrame
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -72, 1, 0)
+    lbl.Position = UDim2.new(0, 7, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = titulo
+    lbl.TextColor3 = Color3.fromRGB(225, 228, 235)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.TextSize = 10
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 62, 0, 19)
+    btn.Position = UDim2.new(1, -66, 0.5, -9.5)
+    btn.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+    btn.Text = subtituloInicial or "OFF"
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 10
+    btn.Parent = row
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+
+    return btn, lbl
+end
+
+-- Fila 1: Event Boss (Solo Jefes si Esferas está OFF)
+local btnBoss = CrearFilaModulo(1, "Event Boss (Jefes)", "OFF")
+onEventBossChanged = function()
+    if EventBossState.Enabled then
+        btnBoss.Text = "ON"
+        btnBoss.BackgroundColor3 = Color3.fromRGB(45, 175, 95)
+    else
+        btnBoss.Text = "OFF"
+        btnBoss.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+    end
+end
+btnBoss.MouseButton1Click:Connect(function()
+    SetEventBossEnabled(not EventBossState.Enabled)
+end)
+
+-- Fila 2: Auto-Esferas (Independiente)
+local btnEsferas = CrearFilaModulo(2, "Auto-Esferas [B]", "OFF")
+onEsferasChanged = function()
+    if EventBossState.EsferasEnabled then
+        btnEsferas.Text = "ON"
+        btnEsferas.BackgroundColor3 = Color3.fromRGB(45, 175, 95)
+    else
+        btnEsferas.Text = "OFF"
+        btnEsferas.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+    end
+end
+btnEsferas.MouseButton1Click:Connect(function()
+    SetEsferasEnabled(not EventBossState.EsferasEnabled)
+end)
+
+-- Fila 3: Auto-Buy GoldShop
+local btnShop, lblShop = CrearFilaModulo(3, "Auto-Buy GoldShop", "OFF")
+onGoldShopChanged = function()
+    if GoldShopState.Enabled then
+        btnShop.Text = "ON"
+        btnShop.BackgroundColor3 = Color3.fromRGB(45, 175, 95)
+        lblShop.Text = "Shop: " .. GoldShopState.EstadoTexto
+    else
+        btnShop.Text = "OFF"
+        btnShop.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+        lblShop.Text = "Auto-Buy GoldShop"
+    end
+end
+btnShop.MouseButton1Click:Connect(function()
+    SetGoldShopEnabled(not GoldShopState.Enabled)
+end)
+
+-- Fila 4: Anti-Lag V2
+local btnAntiLag = CrearFilaModulo(4, "Anti-Lag Efectos [F4]", "OFF")
+onAntiLagChanged = function()
+    if _G.AntiLagActivo then
+        btnAntiLag.Text = "ON"
+        btnAntiLag.BackgroundColor3 = Color3.fromRGB(45, 175, 95)
+    else
+        btnAntiLag.Text = "OFF"
+        btnAntiLag.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+    end
+end
+btnAntiLag.MouseButton1Click:Connect(function()
+    ToggleEfectosVisuales(not _G.AntiLagActivo)
+end)
+
+-- ==============================================================================
+-- 5. ATAJOS DE TECLADO UNIFICADOS Y ARRANQUE SEGÚN CONFIG
+-- ==============================================================================
+if _G.EventBossKeyBind then _G.EventBossKeyBind:Disconnect() end
+if _G.AntiLagKeyBind then _G.AntiLagKeyBind:Disconnect() end
+
+_G.EventBossKeyBind = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+
+    if input.KeyCode == CONFIG.TeclaOcultarTodo then
+        local nuevoEstado = not ctrlFrame.Visible
+        ctrlFrame.Visible = nuevoEstado
+        if not nuevoEstado and mainFrame then
+            mainFrame.Visible = false
+        elseif nuevoEstado and EventBossState.EsferasEnabled and mainFrame then
+            mainFrame.Visible = true
+        end
+    elseif input.KeyCode == CONFIG.TeclaPanelEsferas then
+        if mainFrame and mainFrame.Parent then
+            mainFrame.Visible = not mainFrame.Visible
+        end
+    elseif input.KeyCode == CONFIG.TeclaAntiLag then
+        ToggleEfectosVisuales(not _G.AntiLagActivo)
+    elseif input.KeyCode == CONFIG.TeclaMetralleta and not ignorarProximoK then
+        EventBossState.MetralletaActiva = not EventBossState.MetralletaActiva
+        RefrescarEtiquetaMetralleta()
+        SafeUpdateStatus(EventBossState.MetralletaActiva and "Metralleta detectada: ON (Manual)" or "Metralleta detectada: OFF (Manual)")
+    end
+end)
+
+ActualizarUIEsferas()
+
+-- Aplicar estado inicial configurado en CONFIG
+if CONFIG.ActivarBossAlIniciar then
+    SetEventBossEnabled(true)
+end
+if CONFIG.ActivarEsferasAlIniciar then
+    SetEsferasEnabled(true)
+end
+if CONFIG.ActivarGoldShopAlIniciar then
+    SetGoldShopEnabled(true)
+end
+if CONFIG.ActivarAntiLagAlIniciar then
+    ToggleEfectosVisuales(true, true)
+else
+    onAntiLagChanged()
+end
