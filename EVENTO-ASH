@@ -117,6 +117,16 @@ local TARGET_OFFERS = {
     [500108] = "Cash Rolls (x3)",
     [500109] = "Cash Rolls (x5)",
     [500110] = "Cash Rolls (x10)",
+    [500111] = "Headdress Cards",
+    [500112] = "Gilded Leaf Surge",
+    [500113] = "Back Ornament Cards",
+    [500114] = "Sovereign Obsidian",
+    [500115] = "Ancestor Summoning Stone",
+    [500116] = "PhantomCore",
+    [500117] = "Saiyan Core",
+    [500118] = "Diamond key",
+    [500119] = "Diamond key",
+    [500120] = "Diamond key"
 }
 
 if not _G.GoldShop_ListenerConnected then
