@@ -3295,12 +3295,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                         task.wait(0.35)
                     end
 
-                    local postSlot1RaidId = ActiveRaids[mapRealID] and ActiveRaids[mapRealID].raidId or preRaidId
-                    if bestRaid.isRedGate and slot1 and postSlot1RaidId == preRaidId then
-                        appliedRaidId = raidID
-                        appliedMap = mapIdx
-                        LblRaidStatus.Text = "⚠️ RED sin mutación de runa; usando base"
-                    elseif slot2 then
+                    if slot2 then
                         pcall(function() remotes.UseRaidItem:FireServer({ slotIndex = 2, itemId = slot2 }) end)
                         task.wait(0.35)
                     end
@@ -3376,7 +3371,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     local activeMapForBoss = RaidState.CurrentBossMap or mapIdx
                     local activeExpectedBoss = CurrentRaidIsASC and BossPorMapaASC[activeMapForBoss] or BossPorMapa[activeMapForBoss]
                     RaidLog("INSTANCE", string.format("Session=%d Map=%d RED=%s BossBuscado=%s", activeSessionId, activeMapForBoss, tostring(bestRaid.isRedGate == true), tostring(activeExpectedBoss or "ANY")), true)
-                    
+
                     LblRaidStatus.Text = string.format("✅ En Instancia M%d (%s)...", activeMapForBoss, bestRaid.isRedGate and "RED" or "NORM")
                     RaidState.IsInInstance = true
                     RaidState.IsCurrentRaidRed = (bestRaid.isRedGate == true)
