@@ -1,0 +1,312 @@
+-- ==============================================================================
+-- STANDALONE UI: AUTO JINWOO V8 (2026 CHRISTMAS EVENT)
+-- ==============================================================================
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local TargetGui = pcall(function() return CoreGui.Name end) and CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+-- Remotes de Ataque (Kill Aura)
+local CEnemyRem = remotes:FindFirstChild("ClickEnemy")
+local PAttackRem = remotes:FindFirstChild("PlayerClickAttackSkill")
+local PAttackBase = remotes:FindFirstChild("PlayerClickAttack")
+local GetRewardCountRem = remotes:FindFirstChild("GetActivityRaidRewardCount")
+
+local EventoConfig = {
+	RaidId = 937103,
+	MapId = 50404,
+	SlotIndex = 2,
+	BossName = "JinWoo[2026Christmas]",
+	CooldownRaid = 22 -- Tiempo de refresco en segundos para reingresar
+}
+
+local AutoJinWooActivo = false
+
+-- ==========================================
+-- INTERFAZ GRÁFICA (UI)
+-- ==========================================
+if TargetGui:FindFirstChild("AutoJinWooUI") then
+	TargetGui.AutoJinWooUI:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui", TargetGui)
+ScreenGui.Name = "AutoJinWooUI"
+ScreenGui.ResetOnSpawn = false
+
+local MainFrame = Instance.new("Frame", ScreenGui)
+MainFrame.Size = UDim2.new(0, 250, 0, 130)
+MainFrame.Position = UDim2.new(0.5, -125, 0.8, -65)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+MainFrame.Active = true
+MainFrame.Draggable = true
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(160, 40, 40)
+
+local Title = Instance.new("TextLabel", MainFrame)
+Title.Size = UDim2.new(1, -30, 0, 30)
+Title.Position = UDim2.new(0, 10, 0, 5)
+Title.BackgroundTransparency = 1
+Title.Text = "🎄 AUTO JIN-WOO V8 (2026)"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBlack
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local CloseBtn = Instance.new("TextButton", MainFrame)
+CloseBtn.Size = UDim2.new(0, 24, 0, 24)
+CloseBtn.Position = UDim2.new(1, -28, 0, 8)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(140, 40, 40)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 4)
+CloseBtn.MouseButton1Click:Connect(function()
+	AutoJinWooActivo = false
+	ScreenGui:Destroy()
+end)
+
+local StatusLabel = Instance.new("TextLabel", MainFrame)
+StatusLabel.Size = UDim2.new(1, 0, 0, 20)
+StatusLabel.Position = UDim2.new(0, 0, 0, 40)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Estado: ESPERANDO..."
+StatusLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+StatusLabel.Font = Enum.Font.GothamMedium
+StatusLabel.TextSize = 11
+
+local ToggleBtn = Instance.new("TextButton", MainFrame)
+ToggleBtn.Size = UDim2.new(0.9, 0, 0, 35)
+ToggleBtn.Position = UDim2.new(0.05, 0, 0, 75)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 120, 80)
+ToggleBtn.Text = "▶ INICIAR RUTINA"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 6)
+
+-- ==========================================
+-- FUNCIONES AUXILIARES
+-- ==========================================
+local function GetHealth(enemy)
+	if not enemy then return 0 end
+	local hum = enemy:FindFirstChildOfClass("Humanoid")
+	if hum then return hum.Health end
+	local healthVal = enemy:FindFirstChild("Health") or enemy:FindFirstChild("CurrentHealth")
+	if healthVal and (healthVal:IsA("NumberValue") or healthVal:IsA("IntValue")) then
+		return healthVal.Value
+	end
+	return 100
+end
+
+local function GetGUID(obj)
+	if not obj then return nil end
+	for _, child in pairs(obj:GetChildren()) do
+		if string.lower(child.Name) == "guid" and child:IsA("StringValue") then return child.Value end
+	end
+	local attr = obj:GetAttribute("Guid") or obj:GetAttribute("GUID") or obj:GetAttribute("guid")
+	if attr then return attr end
+	return obj.Name
+end
+
+local function EsMuerto(enemy)
+	return GetHealth(enemy) <= 0 or not enemy:FindFirstChild("HumanoidRootPart")
+end
+
+local function EsperarCooldownRaid(tiempoEntrada, motivo)
+	while AutoJinWooActivo do
+		local transcurrido = os.clock() - tiempoEntrada
+		local restante = math.ceil(EventoConfig.CooldownRaid - transcurrido)
+		if restante <= 0 then
+			break
+		end
+		StatusLabel.Text = string.format("Estado: %s (%ds)", motivo, restante)
+		task.wait(0.5)
+	end
+end
+
+-- ==========================================
+-- LÓGICA PRINCIPAL DE LA RUTINA
+-- ==========================================
+local function RutinaJinWoo()
+	local overlapParams = OverlapParams.new()
+	overlapParams.FilterType = Enum.RaycastFilterType.Include
+
+	while AutoJinWooActivo do
+		-- 1. CREAR SALA Y ENTRAR
+		StatusLabel.Text = "Estado: Consultando Raid..."
+		if GetRewardCountRem then
+			pcall(function() GetRewardCountRem:InvokeServer(EventoConfig.RaidId) end)
+		end
+
+		StatusLabel.Text = "Estado: Creando Sala..."
+		pcall(function() remotes.CreateRaidTeam:InvokeServer(EventoConfig.RaidId) end)
+		task.wait(0.8)
+
+		if GetRewardCountRem then
+			pcall(function() GetRewardCountRem:InvokeServer(EventoConfig.RaidId) end)
+		end
+
+		StatusLabel.Text = "Estado: Iniciando Raid..."
+		pcall(function() remotes.StartChallengeRaidMap:FireServer() end)
+		task.wait(0.5)
+
+		-- Guardamos el instante exacto en que entramos a la raid
+		local tiempoEntradaRaid = os.clock()
+
+		local tpArgs = {
+			slotIndex = EventoConfig.SlotIndex,
+			hostId = LocalPlayer.UserId,
+			mapId = EventoConfig.MapId,
+			raidId = EventoConfig.RaidId
+		}
+		pcall(function() remotes.StartLocalPlayerTeleport:FireServer(tpArgs) end)
+
+		task.wait(1.5)
+		pcall(function() remotes.EquipHeroWithData:FireServer() end)
+		pcall(function()
+			remotes.LocalPlayerTeleportSuccess:InvokeServer({
+				slotIndex = EventoConfig.SlotIndex,
+				mapId = EventoConfig.MapId,
+				teleportId = 2
+			})
+		end)
+
+		-- 2. BUSCAR A JINWOO[2026Christmas]
+		StatusLabel.Text = "Estado: Escaneando JinWoo..."
+		local jinWoo = nil
+		local waitLimit = 6
+		local tickCount = 0
+
+		while AutoJinWooActivo and not jinWoo and tickCount < waitLimit do
+			local enemiesFolder = Workspace:FindFirstChild("Enemys")
+			if enemiesFolder then
+				jinWoo = enemiesFolder:FindFirstChild(EventoConfig.BossName)
+				if not jinWoo then
+					for _, enemy in pairs(enemiesFolder:GetChildren()) do
+						if string.find(enemy.Name, "JinWoo", 1, true) then
+							jinWoo = enemy
+							break
+						end
+					end
+				end
+			end
+			if not jinWoo then
+				task.wait(1)
+				tickCount += 1
+			end
+		end
+
+		-- Si no aparece: salir de inmediato y esperar el cooldown restante
+		if not jinWoo then
+			StatusLabel.Text = "Estado: Sin JinWoo. Saliendo..."
+			pcall(function() remotes.QuitRaidsMap:InvokeServer({ currentSlotIndex = EventoConfig.SlotIndex, toMapId = 50001 }) end)
+			task.wait(3)
+			EsperarCooldownRaid(tiempoEntradaRaid, "Sin JinWoo, refresco")
+			continue
+		end
+
+		-- 3. COMBATE (KILL AURA 20 STUDS)
+		StatusLabel.Text = "Estado: Kill Aura Activo..."
+		local isDead = false
+		local combatActive = true
+
+		task.spawn(function()
+			while combatActive and AutoJinWooActivo do
+				local char = LocalPlayer.Character
+				local enemiesFolder = Workspace:FindFirstChild("Enemys")
+
+				if char and char:FindFirstChild("HumanoidRootPart") and enemiesFolder then
+					overlapParams.FilterDescendantsInstances = {enemiesFolder}
+					local rootPos = char.HumanoidRootPart.Position
+					local partes = Workspace:GetPartBoundsInRadius(rootPos, 20, overlapParams)
+
+					local procesados = {}
+					for _, part in pairs(partes) do
+						local enemy = part.Parent
+						if typeof(enemy) == "Instance" and enemy and not procesados[enemy] and enemy:FindFirstChild("HumanoidRootPart") then
+							procesados[enemy] = true
+							if not EsMuerto(enemy) then
+								local eGuid = GetGUID(enemy)
+								if eGuid then
+									task.spawn(function()
+										pcall(function()
+											if CEnemyRem then CEnemyRem:InvokeServer({ ["enemyGuid"] = eGuid, ["enemyCharacter"] = enemy }) end
+											if PAttackRem then
+												PAttackRem:FireServer({ ["attackEnemyGUID"] = eGuid })
+												PAttackRem:FireServer({ ["autoClickEnemyGUID"] = eGuid })
+											end
+											if PAttackBase then PAttackBase:FireServer({ ["attackEnemyGUID"] = eGuid }) end
+										end)
+									end)
+								end
+							end
+						end
+					end
+				end
+				task.wait(0.05)
+			end
+		end)
+
+		-- Bucle de Posicionamiento
+		while AutoJinWooActivo and jinWoo and jinWoo.Parent do
+			local jinWooRoot = jinWoo:FindFirstChild("HumanoidRootPart") or jinWoo.PrimaryPart
+			local playerRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+
+			if jinWooRoot and playerRoot then
+				local targetPos = jinWooRoot.Position
+				playerRoot.CFrame = CFrame.lookAt(targetPos + Vector3.new(0, 0, 15), targetPos)
+				playerRoot.AssemblyLinearVelocity = Vector3.zero
+
+				local heroesFolder = Workspace:FindFirstChild("Heros") or Workspace:FindFirstChild("Heroes")
+				if heroesFolder and heroesFolder:FindFirstChild("Hero_" .. tostring(LocalPlayer.UserId)) then
+					for _, pet in pairs(heroesFolder["Hero_" .. tostring(LocalPlayer.UserId)]:GetChildren()) do
+						local hum = pet:FindFirstChildOfClass("Humanoid")
+						if hum then hum.WalkSpeed = 16 end
+
+						local petRoot = pet:FindFirstChild("HumanoidRootPart")
+						if petRoot and (petRoot.Position - targetPos).Magnitude > 20 then
+							petRoot.CFrame = CFrame.new(targetPos + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5)), targetPos)
+							petRoot.AssemblyLinearVelocity = Vector3.zero
+						end
+					end
+				end
+			end
+
+			if EsMuerto(jinWoo) then
+				isDead = true
+				combatActive = false
+				break
+			end
+			task.wait(0.1)
+		end
+		isDead = true
+		combatActive = false
+
+		-- 4. SALIDA INMEDIATA Y ESPERA DE REFRESCO RESTANTE
+		if AutoJinWooActivo and isDead then
+			StatusLabel.Text = "Estado: JinWoo Muerto. Saliendo..."
+			pcall(function() remotes.QuitRaidsMap:InvokeServer({ currentSlotIndex = EventoConfig.SlotIndex, toMapId = 50001 }) end)
+			task.wait(3.5)
+			EsperarCooldownRaid(tiempoEntradaRaid, "Refresco Raid")
+		end
+	end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	AutoJinWooActivo = not AutoJinWooActivo
+	if AutoJinWooActivo then
+		ToggleBtn.Text = "■ DETENER RUTINA"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+		MainFrame:FindFirstChild("UIStroke").Color = Color3.fromRGB(40, 160, 80)
+		task.spawn(RutinaJinWoo)
+	else
+		ToggleBtn.Text = "▶ INICIAR RUTINA"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 120, 80)
+		MainFrame:FindFirstChild("UIStroke").Color = Color3.fromRGB(160, 40, 40)
+		StatusLabel.Text = "Estado: DETENIDO"
+	end
+end)
