@@ -3335,20 +3335,21 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     end)
                 end
 
-                if appliedMap ~= mapIdx then
+                local sessionTargetMap = appliedMap
+                RaidState.CurrentBossMap = sessionTargetMap
+
+                if sessionTargetMap ~= mapIdx then
                     _G.MapaOrigenAntesRuna = mapIdx
-                    RaidState.CurrentBossMap = appliedMap
                     pcall(function() remotes.StartChallengeRaidMap:FireServer() end)
                     task.wait(0.3)
-                    EjecutarSecuenciaTeleport(appliedMap, appliedRaidId)
+                    EjecutarSecuenciaTeleport(sessionTargetMap, appliedRaidId)
                 else
-                    RaidState.CurrentBossMap = mapIdx
                     pcall(function() remotes.StartChallengeRaidMap:FireServer() end)
                     task.delay(1.2, function()
                         local c = LocalPlayer.Character
                         local r = c and c:FindFirstChild("HumanoidRootPart")
                         if HubRunning and RaidState.IsProcessing and r and Utils.GetCurrentMapID(r) ~= nil then
-                            EjecutarSecuenciaTeleport(mapIdx, appliedRaidId)
+                            EjecutarSecuenciaTeleport(sessionTargetMap, appliedRaidId)
                         end
                     end)
                 end
@@ -3371,10 +3372,11 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 if tpSuccess then
                     RaidState.CurrentRaidSessionId = RaidState.CurrentRaidSessionId + 1
                     local activeSessionId = RaidState.CurrentRaidSessionId
+                    RaidState.CurrentBossMap = sessionTargetMap
                     local activeMapForBoss = RaidState.CurrentBossMap or mapIdx
                     local activeExpectedBoss = CurrentRaidIsASC and BossPorMapaASC[activeMapForBoss] or BossPorMapa[activeMapForBoss]
                     RaidLog("INSTANCE", string.format("Session=%d Map=%d RED=%s BossBuscado=%s", activeSessionId, activeMapForBoss, tostring(bestRaid.isRedGate == true), tostring(activeExpectedBoss or "ANY")), true)
-
+                    
                     LblRaidStatus.Text = string.format("✅ En Instancia M%d (%s)...", activeMapForBoss, bestRaid.isRedGate and "RED" or "NORM")
                     RaidState.IsInInstance = true
                     RaidState.IsCurrentRaidRed = (bestRaid.isRedGate == true)
