@@ -2594,7 +2594,7 @@ TabAutoRaid:CreateRadioButtons("Modos permitidos:", {"AMBOS", "SOLO NORM", "SOLO
     end
 )
 
--- VIP List (Soporta objetivos directos y recetas tipo R-21-B R-21-D R-7-S:DOWN+M21 R-21-*)
+-- VIP List (Soporta objetivos directos, comodines R-21-* y recetas tipo R-7-S:DOWN+M21)
 local vipTextStr = type(Config.RaidSettings.VipList) == "table" and table.concat(Config.RaidSettings.VipList, " ") or ""
 TabAutoRaid:CreateTextBox("VIP LIST (Ej: R-21-B R-21-D R-7-S:DOWN+M21 R-21-*)", vipTextStr, function(txt)
     local newList = {}
@@ -2752,7 +2752,7 @@ local RUNE_IDS = {
     M6 = 10314, M7 = 10315, M8 = 10316, M9 = 10357, M10 = 10358,
     M11 = 10359, M12 = 10360, M13 = 10361, M14 = 10362, M15 = 10363,
     M16 = 10364, M17 = 10365, M18 = 10366, M19 = 10367, M20 = 10368,
-    M21 = 10381
+    M21 = 10381, M22 = 10873
 }
 
 local MAP_TO_RUNE_ID = {}
@@ -2765,10 +2765,6 @@ for k, id in pairs(RUNE_IDS) do
         ID_TO_MAP_RUNE[id] = num
     end
 end
-
-RUNE_IDS.M22 = 10873
-MAP_TO_RUNE_ID[22] = 10873
-ID_TO_MAP_RUNE[10873] = 22
 
 local NextGradeASC  = { [1]=2, [2]=3, [3]=4, [4]=5, [5]=6, [6]=7, [7]=8, [8]=9, [9]=10 }
 local PreGradeASC   = { [10]=9, [9]=8, [8]=7, [7]=6, [6]=5, [5]=4, [4]=3, [3]=2, [2]=1 }
@@ -2819,11 +2815,11 @@ local function HasEnoughRunesForSlots(slot1Id, slot2Id)
     return true
 end
 
-local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, slot2Id)
+local function SimulateRuneCombo(isAsc, isEvent, isRedGate, baseMap, baseGrade, slot1Id, slot2Id)
     local slots = {}
     if slot1Id and slot1Id > 0 then table.insert(slots, slot1Id) end
     if slot2Id and slot2Id > 0 then table.insert(slots, slot2Id) end
-    if isEvent and #slots > 1 then return nil end
+    if isEvent and not isRedGate and #slots > 1 then return nil end
 
     local curMap, curGrade = baseMap, baseGrade
     local mapRunesUsed = 0
@@ -2847,16 +2843,17 @@ local function SimulateRuneCombo(isAsc, isEvent, baseMap, baseGrade, slot1Id, sl
     end
 
     local rankStr = isAsc and (RanksMapASC[curGrade] or "?") or (RanksMapNormal[curGrade] or "D")
-    local modeStr = isAsc and "A" or (isEvent and "E" or "N")
+    local modePrefix = isRedGate and "R" or (isAsc and "A" or (isEvent and "E" or "N"))
     return {
-        key       = string.upper(modeStr .. "-" .. tostring(curMap) .. "-" .. rankStr),
-        mapPrefix = string.upper(modeStr .. "-" .. tostring(curMap)),
-        map       = curMap,
-        grade     = curGrade,
-        rank      = rankStr,
-        slot1     = slots[1],
-        slot2     = slots[2],
-        cost      = #slots
+        key        = NormalizeRaidKey(modePrefix, curMap, rankStr),
+        mapPrefix  = string.format("%s-%d", modePrefix, curMap),
+        modePrefix = modePrefix,
+        map        = curMap,
+        grade      = curGrade,
+        rank       = rankStr,
+        slot1      = slots[1],
+        slot2      = slots[2],
+        cost       = #slots
     }
 end
 
@@ -2908,8 +2905,8 @@ local function GetBestGlobalRaid()
         local mapIdx, rankStr, isAsc, isEvent, lvlRaw = ParseRaidID(mapId, info.raidId or 0)
         local modePrefix = isRedGate and "R" or (isAsc and "A" or (isEvent and "E" or "N"))
 
-        local baseOutcome = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, nil, nil)
-        if not baseOutcome or isRedGate then
+        local baseOutcome = SimulateRuneCombo(isAsc, isEvent, isRedGate, mapIdx, lvlRaw, nil, nil)
+        if not baseOutcome then
             if isEvent and not isRedGate then continue end
             baseOutcome = {
                 key        = NormalizeRaidKey(modePrefix, mapIdx, rankStr),
@@ -2943,13 +2940,10 @@ local function GetBestGlobalRaid()
                 if MatchKeyPattern(baseOutcome, parsed.baseKey) then
                     local s1, s2 = parsed.explicitSlots[1], parsed.explicitSlots[2]
                     if HasEnoughRunesForSlots(s1, s2) then
-                        local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, s1, s2)
-                        if sim then
-                            sim.modePrefix = modePrefix
-                            if not IsBlacklistedKey(Config.RaidSettings.Blacklist, modePrefix, sim.map, sim.rank) then
-                                isVip = true; vipRank = idx; chosenOutcome = sim
-                                break
-                            end
+                        local sim = SimulateRuneCombo(isAsc, isEvent, isRedGate, mapIdx, lvlRaw, s1, s2)
+                        if sim and not IsBlacklistedKey(Config.RaidSettings.Blacklist, modePrefix, sim.map, sim.rank) then
+                            isVip = true; vipRank = idx; chosenOutcome = sim
+                            break
                         end
                     end
                 end
@@ -2969,8 +2963,7 @@ local function GetBestGlobalRaid()
                         }
                         if targetMapNum and targetMapNum ~= mapIdx and MAP_TO_RUNE_ID[targetMapNum] then
                             local mId = MAP_TO_RUNE_ID[targetMapNum]
-                            local allowMap = Config.RaidSettings.AllowMapRuneInSolver or isRedGate
-                            if allowMap then
+                            if Config.RaidSettings.AllowMapRuneInSolver then
                                 table.insert(candidates, { RUNE_IDS.DOWN, mId })
                                 table.insert(candidates, { mId, RUNE_IDS.DOWN })
                                 table.insert(candidates, { RUNE_IDS.UP, mId })
@@ -2981,9 +2974,8 @@ local function GetBestGlobalRaid()
 
                         for _, combo in ipairs(candidates) do
                             if HasEnoughRunesForSlots(combo[1], combo[2]) then
-                                local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, combo[1], combo[2])
+                                local sim = SimulateRuneCombo(isAsc, isEvent, isRedGate, mapIdx, lvlRaw, combo[1], combo[2])
                                 if sim then
-                                    sim.modePrefix = modePrefix
                                     local matchesRank = (not targetRank or targetRank == "*" or sim.rank == targetRank)
                                     local matchesMap  = (not targetMapNum or sim.map == targetMapNum)
                                     if matchesRank and matchesMap and not IsBlacklistedKey(Config.RaidSettings.Blacklist, modePrefix, sim.map, sim.rank) then
@@ -3013,9 +3005,8 @@ local function GetBestGlobalRaid()
         if not isVip and not isRedGate and targetRuneMap > 0 and targetRuneMap ~= mapIdx and MAP_TO_RUNE_ID[targetRuneMap] then
             local mId = MAP_TO_RUNE_ID[targetRuneMap]
             if HasEnoughRunesForSlots(mId, nil) then
-                local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, mId, nil)
+                local sim = SimulateRuneCombo(isAsc, isEvent, isRedGate, mapIdx, lvlRaw, mId, nil)
                 if sim and not IsBlacklistedKey(Config.RaidSettings.Blacklist, modePrefix, sim.map, sim.rank) then
-                    sim.modePrefix = modePrefix
                     chosenOutcome = sim
                 end
             end
