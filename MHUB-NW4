@@ -1331,8 +1331,9 @@ local function RefreshRaidUI()
         local remaining = info.endTime - currentTime
         if remaining > 0 then
             local mapIdx, rank, isAsc = ParseRaidID(mapId, info.raidId or 0)
-            local modeColor = isAsc and Theme.Primary or Color3.fromRGB(40, 160, 100)
-            local tagText = isAsc and "✨[ASC]" or "[NORM]"
+            local isRed = (info.isRedGate == true)
+            local modeColor = isRed and Color3.fromRGB(255, 81, 81) or (isAsc and Theme.Primary or Color3.fromRGB(40, 160, 100))
+            local tagText = (isRed and "🔴[RED]" or "") .. (isAsc and "✨[ASC]" or "[NORM]")
 
             local Item = Instance.new("Frame", GUI.RaidScroll)
             Item.Size = UDim2.new(1, 0, 0, 30)
@@ -1389,7 +1390,15 @@ local function ProcessRaidPacket(pkt)
 
     if type(dataList) == "table" then
         if isAdd then
-            for _, i in pairs(dataList) do if i.mapId then ActiveRaids[i.mapId] = i end end
+            for _, i in pairs(dataList) do
+                if i.mapId then
+                    local prev = ActiveRaids[i.mapId]
+                    if i.isRedGate == nil and prev and prev.isRedGate == true then
+                        i.isRedGate = true
+                    end
+                    ActiveRaids[i.mapId] = i
+                end
+            end
         elseif isRemove then
             for _, i in pairs(dataList) do if i.mapId then ActiveRaids[i.mapId] = nil end end
         end
@@ -2813,7 +2822,10 @@ local function ParseVipToken(rawEntry)
             noSolver = true
             clean = clean:sub(1, -2)
         end
-        return { targetKey = clean, explicitSlots = nil, noSolver = noSolver }
+        if clean == "RED" or clean == "REDGATE" or clean == "RED_GATE" then
+            return { isRedGateTarget = true, targetKey = "RED", explicitSlots = nil, noSolver = noSolver }
+        end
+        return { isRedGateTarget = false, targetKey = clean, explicitSlots = nil, noSolver = noSolver }
     end
     local slots = {}
     for token in runesPart:gmatch("[^%+%,]+") do
@@ -2832,10 +2844,23 @@ local function GetBestGlobalRaid()
     for mapId, info in pairs(ActiveRaids) do
         if (info.endTime - os.time()) < 10 then continue end
         count = count + 1
-        
+
+        local isRedGate = (info.isRedGate == true)
         local mapIdx, rankStr, isAsc, isEvent, lvlRaw = ParseRaidID(mapId, info.raidId or 0)
         local baseOutcome = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, nil, nil)
-        if not baseOutcome then continue end
+        if not baseOutcome then
+            if not isRedGate then continue end
+            baseOutcome = {
+                key       = "RED-" .. tostring(mapIdx),
+                mapPrefix = "RED-" .. tostring(mapIdx),
+                map       = mapIdx,
+                grade     = lvlRaw,
+                rank      = rankStr,
+                slot1     = nil,
+                slot2     = nil,
+                cost      = 0
+            }
+        end
 
         local chosenOutcome = baseOutcome
         local isVip, vipRank = false, 0
@@ -2845,9 +2870,13 @@ local function GetBestGlobalRaid()
         for idx, rawEntry in ipairs(Config.RaidSettings.VipList) do
             local parsed = ParseVipToken(rawEntry)
 
-            if parsed.explicitSlots then
-                -- Formato explícito: ej. A-21-S:UP o A-21-N:DOWN+DOWN
-                if MatchKeyPattern(baseOutcome, parsed.baseKey) then
+            if parsed.isRedGateTarget then
+                if isRedGate then
+                    isVip = true; vipRank = idx; chosenOutcome = baseOutcome
+                    break
+                end
+            elseif parsed.explicitSlots then
+                if not isRedGate and MatchKeyPattern(baseOutcome, parsed.baseKey) then
                     local s1, s2 = parsed.explicitSlots[1], parsed.explicitSlots[2]
                     if HasEnoughRunesForSlots(s1, s2) then
                         local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, s1, s2)
@@ -2858,11 +2887,10 @@ local function GetBestGlobalRaid()
                     end
                 end
             else
-                -- Formato objetivo: ej. A-21-SS (o N-21-D! para entrar solo si sale directa)
-                if MatchKeyPattern(baseOutcome, parsed.targetKey) then
+                if not isRedGate and MatchKeyPattern(baseOutcome, parsed.targetKey) then
                     isVip = true; vipRank = idx; chosenOutcome = baseOutcome
                     break
-                elseif Config.RaidSettings.AutoRuneSolver and not parsed.noSolver and not isEvent and not isBaseBlacklisted then
+                elseif not isRedGate and Config.RaidSettings.AutoRuneSolver and not parsed.noSolver and not isEvent and not isBaseBlacklisted then
                     local targetMapNum = tonumber(parsed.targetKey:match("^[AN]%-(%d+)"))
                     local candidates = {
                         { RUNE_IDS.UP, nil },
@@ -2892,7 +2920,7 @@ local function GetBestGlobalRaid()
         end
 
         if not isVip then
-            if isEvent then continue end
+            if isEvent or isRedGate then continue end
             if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
             if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
             if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
@@ -2904,7 +2932,7 @@ local function GetBestGlobalRaid()
 
         local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
         local targetRuneMap = Config.RaidSettings.Runes[runeKey] or 0
-        if not isVip and targetRuneMap > 0 and targetRuneMap ~= mapIdx and MAP_TO_RUNE_ID[targetRuneMap] then
+        if not isVip and not isRedGate and targetRuneMap > 0 and targetRuneMap ~= mapIdx and MAP_TO_RUNE_ID[targetRuneMap] then
             local mId = MAP_TO_RUNE_ID[targetRuneMap]
             if HasEnoughRunesForSlots(mId, nil) then
                 local sim = SimulateRuneCombo(isAsc, isEvent, mapIdx, lvlRaw, mId, nil)
@@ -2913,12 +2941,19 @@ local function GetBestGlobalRaid()
         end
 
         local isRuneTarget = (chosenOutcome.cost > 0) and not isVip
+        local isRedGateVip = isVip and isRedGate
         local score = 0
-        if isVip then 
-            -- Prioridad VIP exacta menos una penalización mínima (100 pts) por cada runa gastada
+        if isRedGateVip then
+            score = 2000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
+            if Config.RaidSettings.Priority == "MAP" then
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((30 - mapIdx) * 100) + lvlRaw))
+            else
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((30 - lvlRaw) * 1000) + mapIdx))
+            end
+        elseif isVip then
             score = 1000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
         elseif isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
-            score = 200000000 
+            score = 200000000
         elseif isRuneTarget then
             score = 50000000
         else
@@ -2930,13 +2965,14 @@ local function GetBestGlobalRaid()
             end
         end
 
-        if score > bestScore then 
+        if score > bestScore then
             bestScore = score
             best = {
                 info       = info,
                 mapIdx     = mapIdx,
                 rank       = rankStr,
                 isAsc      = isAsc,
+                isRedGate  = isRedGate,
                 runeKey    = runeKey,
                 baseGrade  = lvlRaw,
                 slot1      = chosenOutcome.slot1,
@@ -2945,7 +2981,7 @@ local function GetBestGlobalRaid()
                 finalGrade = chosenOutcome.grade,
                 finalRank  = chosenOutcome.rank,
                 outcomeKey = chosenOutcome.key
-            } 
+            }
         end
     end
     return best, count
