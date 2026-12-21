@@ -2705,7 +2705,7 @@ task.spawn(function()
 
     while HubRunning do
         task.wait(0.1)
-        if Config.RaidSettings.AutoRaid and RaidState.IsInInstance and RaidState.BossInst then
+        if Config.RaidSettings.AutoRaid and RaidState.IsInInstance and RaidState.BossInst and not RaidState.BossDeathTime then
             local sessionSnapshot = RaidState.CurrentRaidSessionId
             if Utils.EstaMuerto(RaidState.BossInst) or sessionSnapshot ~= RaidState.CurrentRaidSessionId then
                 RaidState.BossInst = nil
@@ -3462,7 +3462,9 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     end
                 end
 
-                if not bossAlive and fallbackMob and (RaidState.IsCurrentRaidRed or (tick() - RaidState.EntryTime > 2)) then
+                -- Fallback SOLO antes de detectar/matar al boss (nunca después de SawBossAlive o BossDeathTime)
+                if not bossAlive and not RaidState.SawBossAlive and not RaidState.BossDeathTime and fallbackMob
+                    and (RaidState.IsCurrentRaidRed or (tick() - RaidState.EntryTime > 2)) then
                     bossAlive = true
                     RaidState.BossInst = fallbackMob
                     local fRoot = fallbackMob:FindFirstChild("HumanoidRootPart")
@@ -3470,11 +3472,12 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 end
             end
 
-            if bossAlive then
+            if bossAlive and not RaidState.BossDeathTime then
                 RaidState.SawBossAlive = true 
                 RaidState.NoBossTimer = nil 
                 LblRaidStatus.Text = "⚔️ Jefe activo: " .. (RaidState.BossInst and RaidState.BossInst.Name or expectedBoss or "Desconocido")
             else
+                RaidState.BossInst = nil
                 if RaidState.SawBossAlive then
                     RaidState.NoBossTimer = nil 
                     if not RaidState.BossDeathTime then 
