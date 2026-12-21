@@ -3480,18 +3480,6 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     local mRoot = mob:FindFirstChild("HumanoidRootPart")
                     if not mRoot then continue end
 
-                    if not EsJefeMuerto(mob) then
-                        if myRoot then
-                            local d = (mRoot.Position - myRoot.Position).Magnitude
-                            if d < fallbackDist then
-                                fallbackDist = d
-                                fallbackMob = mob
-                            end
-                        elseif not fallbackMob then
-                            fallbackMob = mob
-                        end
-                    end
-
                     if expectedBoss and mob.Name then
                         local isMatch = (mob.Name == expectedBoss)
                             or string.find(string.lower(tostring(mob.Name)), string.lower(tostring(expectedBoss)), 1, true)
@@ -3505,10 +3493,21 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                             end
                         end
                     end
+
+                    if (not RaidState.BossDefeatedInSession) and (not RaidState.SawBossAlive) and not EsJefeMuerto(mob) then
+                        if myRoot then
+                            local d = (mRoot.Position - myRoot.Position).Magnitude
+                            if d < fallbackDist then
+                                fallbackDist = d
+                                fallbackMob = mob
+                            end
+                        elseif not fallbackMob then
+                            fallbackMob = mob
+                        end
+                    end
                 end
 
-                -- Si es RED (o mutó por runa) y el nombre exacto no coincide tras 2s, usar el jefe/mob vivo más cercano
-                if not bossAlive and fallbackMob and (RaidState.IsCurrentRaidRed or (tick() - RaidState.EntryTime > 2)) then
+                if (not RaidState.BossDefeatedInSession) and (not RaidState.SawBossAlive) and (not bossAlive) and fallbackMob and (RaidState.IsCurrentRaidRed or (tick() - RaidState.EntryTime > 2)) then
                     bossAlive = true
                     RaidState.BossInst = fallbackMob
                     local fRoot = fallbackMob:FindFirstChild("HumanoidRootPart")
