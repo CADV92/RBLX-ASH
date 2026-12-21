@@ -104,7 +104,7 @@ local ConfigFileName = "mirror_" .. tostring(LocalPlayer.UserId) .. "_config.jso
 local Config = {
     WalkSpeed = 65, JumpPower = 70, AutoCollect = false, NoClip = false, WallDestroyer = false, KillAura = false, AuraModoSec = false, AuraRadio = 200, AutoRandom = false, MetralletaVel = 2, MetralletaModo = "SOLO", AntiAFK = true,
     RaidSettings = {
-        AutoRaid = false, AutoTP = false, AllowedMaps = { ["1"]=true, ["2"]=true, ["3"]=true, ["4"]=true, ["5"]=true, ["6"]=true, ["7"]=true, ["8"]=true, ["9"]=true, ["10"]=true, ["11"]=true, ["12"]=true, ["13"]=true, ["14"]=true, ["15"]=true, ["16"]=true, ["17"]=true, ["18"]=true, ["19"]=true, ["20"]=true },
+        AutoRaid = false, AutoTP = false, IgnoreRedGates = false, AllowedMaps = { ["1"]=true, ["2"]=true, ["3"]=true, ["4"]=true, ["5"]=true, ["6"]=true, ["7"]=true, ["8"]=true, ["9"]=true, ["10"]=true, ["11"]=true, ["12"]=true, ["13"]=true, ["14"]=true, ["15"]=true, ["16"]=true, ["17"]=true, ["18"]=true, ["19"]=true, ["20"]=true },
         AllowedGradesNormal = { ["D"]=true, ["B"]=true, ["S"]=true, ["SS"]=true, ["G"]=true, ["N"]=true, ["M+"]=true, ["M++"]=true, ["XM"]=true, ["ULT"]=true },
         AllowedGradesASC = { ["E"]=true, ["D"]=true, ["C"]=true, ["B"]=true, ["A"]=true, ["S"]=true, ["SS"]=true, ["G"]=true, ["N"]=true, ["M"]=true },
         AllowedModes = { Normal = true, ASC = true }, Priority = "MAP", Order = "HIGHEST", Blacklist = {}, VipList = { "N-18-S", "N-17-G", "N-16-G", "N-14-M+" }, Runes = { ["D"] = 0, ["B"] = 0, ["S"] = 0, ["G"] = 0, ["N"] = 0, ["M+"] = 0, ["M++"] = 0 },
@@ -2839,6 +2839,23 @@ local function MatchKeyPattern(outcome, pattern)
     return outcome.key == pattern or pattern == outcome.mapPrefix or pattern == (outcome.mapPrefix .. "-*")
 end
 
+local function IsRedGateBlacklisted(blacklist, mapIdx, rankStr, baseOutcome)
+    if type(blacklist) ~= "table" then return false end
+    local keys = {
+        baseOutcome and baseOutcome.key,
+        baseOutcome and baseOutcome.mapPrefix,
+        "RED-" .. tostring(mapIdx),
+        "RED-" .. tostring(mapIdx) .. "-" .. tostring(rankStr or ""),
+        "RED-" .. tostring(mapIdx) .. "-*"
+    }
+    for _, k in ipairs(keys) do
+        if k and blacklist[k] == true then
+            return true
+        end
+    end
+    return false
+end
+
 local function GetBestGlobalRaid()
     local best, bestScore, count = nil, -1, 0
     for mapId, info in pairs(ActiveRaids) do
@@ -2864,14 +2881,17 @@ local function GetBestGlobalRaid()
 
         local chosenOutcome = baseOutcome
         local isVip, vipRank = false, 0
-        local isBaseBlacklisted = Config.RaidSettings.Blacklist[baseOutcome.key] == true
+        local blacklist = Config.RaidSettings.Blacklist or {}
+        local isBaseBlacklisted = isRedGate
+            and IsRedGateBlacklisted(blacklist, mapIdx, rankStr, baseOutcome)
+            or (blacklist[baseOutcome.key] == true)
 
         -- 1. Evaluar VIP List (Recetas explícitas + Objetivos directos + Auto-Solver)
         for idx, rawEntry in ipairs(Config.RaidSettings.VipList) do
             local parsed = ParseVipToken(rawEntry)
 
             if parsed.isRedGateTarget then
-                if isRedGate then
+                if isRedGate and not isBaseBlacklisted then
                     isVip = true; vipRank = idx; chosenOutcome = baseOutcome
                     break
                 end
@@ -2919,15 +2939,17 @@ local function GetBestGlobalRaid()
             end
         end
 
-        if not isVip then
-            if isEvent or isRedGate then continue end
+        if isRedGate then
+            if isBaseBlacklisted then continue end
+        elseif not isVip then
+            if isEvent then continue end
             if not Config.RaidSettings.AllowedMaps[mapIdx] and not Config.RaidSettings.AllowedMaps[tostring(mapIdx)] then continue end
             if isAsc and not Config.RaidSettings.AllowedGradesASC[rankStr] then continue end
             if not isAsc and not Config.RaidSettings.AllowedGradesNormal[rankStr] then continue end
             if isAsc and not Config.RaidSettings.AllowedModes.ASC then continue end
             if not isAsc and not Config.RaidSettings.AllowedModes.Normal then continue end
             local baseKey = (isAsc and "A-" or "N-") .. tostring(mapIdx) .. "-" .. rankStr
-            if Config.RaidSettings.Blacklist[baseKey] then continue end
+            if blacklist[baseKey] then continue end
         end
 
         local runeKey = isAsc and ("ASC_" .. rankStr) or rankStr
@@ -2943,6 +2965,8 @@ local function GetBestGlobalRaid()
         local isRuneTarget = (chosenOutcome.cost > 0) and not isVip
         local isRedGateVip = isVip and isRedGate
         local score = 0
+        local runeDemandBonus = (not isRedGate and targetRuneMap > 0 and MAP_TO_RUNE_ID[targetRuneMap]) and 25000000 or 0
+
         if isRedGateVip then
             score = 2000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
             if Config.RaidSettings.Priority == "MAP" then
@@ -2950,14 +2974,23 @@ local function GetBestGlobalRaid()
             else
                 score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((30 - lvlRaw) * 1000) + mapIdx))
             end
+        elseif isRedGate then
+            -- Todas las Red Gate no-blacklisted son elegibles; si necesitas priorizar mapas concretos, ponlos en VipList (ej. RED)
+            score = 1500000000 - (chosenOutcome.cost * 100)
+            if Config.RaidSettings.Priority == "MAP" then
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((30 - mapIdx) * 100) + lvlRaw))
+            else
+                score = score + (Config.RaidSettings.Order == "HIGHEST" and ((lvlRaw * 1000) + mapIdx) or (((30 - lvlRaw) * 1000) + mapIdx))
+            end
         elseif isVip then
-            score = 1000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100)
+            score = 1000000000 - (vipRank * 10000) - (chosenOutcome.cost * 100) + runeDemandBonus
         elseif isAsc and mapIdx == 18 and (rankStr == "M+" or rankStr == "M++") then
-            score = 200000000
+            score = 200000000 + runeDemandBonus
         elseif isRuneTarget then
-            score = 50000000
+            score = 50000000 + runeDemandBonus
         else
             if isAsc then score = score + 10000000 end
+            score = score + runeDemandBonus
             if Config.RaidSettings.Priority == "MAP" then
                 score = score + (Config.RaidSettings.Order == "HIGHEST" and ((mapIdx * 100) + lvlRaw) or (((30 - mapIdx) * 100) + lvlRaw))
             else
