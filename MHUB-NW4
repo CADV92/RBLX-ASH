@@ -3288,13 +3288,11 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 if slot1 or slot2 then
                     local targetLabel = bestRaid.outcomeKey or (tostring(finalMap) .. "-" .. tostring(bestRaid.finalRank or rankStr))
                     LblRaidStatus.Text = string.format("🔮 Runas -> %s", targetLabel)
-                    local preRaidId = ActiveRaids[mapRealID] and ActiveRaids[mapRealID].raidId or raidID
 
                     if slot1 then
                         pcall(function() remotes.UseRaidItem:FireServer({ slotIndex = 1, itemId = slot1 }) end)
                         task.wait(0.35)
                     end
-
                     if slot2 then
                         pcall(function() remotes.UseRaidItem:FireServer({ slotIndex = 2, itemId = slot2 }) end)
                         task.wait(0.35)
@@ -3349,30 +3347,40 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     end)
                 end
 
-                LblRaidStatus.Text = "🎲 VALIDANDO ACCESO..." 
+                LblRaidStatus.Text = "🎲 VALIDANDO ACCESO..."
                 local checkStart = tick()
                 local tpSuccess = false
-                
-                while (tick() - checkStart) < 3.5 do 
+
+                while (tick() - checkStart) < 3.5 do
                     task.wait(0.2)
                     if not HubRunning then return end
                     local currentChar = LocalPlayer.Character
                     local currentRoot = currentChar and currentChar:FindFirstChild("HumanoidRootPart")
-                    if currentRoot and Utils.GetCurrentMapID(currentRoot) == nil then 
+                    if currentRoot and Utils.GetCurrentMapID(currentRoot) == nil then
                         tpSuccess = true
-                        break 
+                        break
                     end
                 end
 
                 if tpSuccess then
                     RaidState.CurrentRaidSessionId = RaidState.CurrentRaidSessionId + 1
                     local activeSessionId = RaidState.CurrentRaidSessionId
-                    RaidState.CurrentBossMap = sessionTargetMap
-                    local activeMapForBoss = RaidState.CurrentBossMap or mapIdx
-                    local activeExpectedBoss = CurrentRaidIsASC and BossPorMapaASC[activeMapForBoss] or BossPorMapa[activeMapForBoss]
-                    RaidLog("INSTANCE", string.format("Session=%d Map=%d RED=%s BossBuscado=%s", activeSessionId, activeMapForBoss, tostring(bestRaid.isRedGate == true), tostring(activeExpectedBoss or "ANY")), true)
 
-                    LblRaidStatus.Text = string.format("✅ En Instancia M%d (%s)...", activeMapForBoss, bestRaid.isRedGate and "RED" or "NORM")
+                    -- Re-sincronizar mapa real si el servidor reportó otro mapId en ActiveRaids tras mutar
+                    local resolvedMap = sessionTargetMap
+                    local infoBase = ActiveRaids[mapRealID]
+                    if infoBase and type(infoBase.mapId) == "number" and infoBase.mapId > 50100 and infoBase.mapId < 50200 then
+                        local srvMap = infoBase.mapId - 50100
+                        if srvMap >= 1 and srvMap <= 22 and sessionTargetMap == mapIdx then
+                            resolvedMap = srvMap
+                        end
+                    end
+
+                    RaidState.CurrentBossMap = resolvedMap
+                    local activeExpectedBoss = CurrentRaidIsASC and BossPorMapaASC[resolvedMap] or BossPorMapa[resolvedMap]
+                    RaidLog("INSTANCE", string.format("Session=%d Map=%d RED=%s BossBuscado=%s", activeSessionId, resolvedMap, tostring(bestRaid.isRedGate == true), tostring(activeExpectedBoss or "ANY")), true)
+
+                    LblRaidStatus.Text = string.format("✅ En Instancia M%d (%s)...", resolvedMap, bestRaid.isRedGate and "RED" or "NORM")
                     RaidState.IsInInstance = true
                     RaidState.IsCurrentRaidRed = (bestRaid.isRedGate == true)
                     RaidState.BossDefeatedInSession = false
@@ -3385,20 +3393,20 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     LastBossPos = nil
                     RaidState.BossInst = nil
                     RaidState.SawBossAlive = false
-                
+
                     task.spawn(function()
                         task.wait(1.5)
                         if HubRunning and RaidState.IsInInstance and RaidState.CurrentRaidSessionId == activeSessionId then
                             if Config.RaidSettings.AutoReequip then RefreshTeam() end
                             pcall(function()
                                 local count = 0
-                                for _, obj in pairs(Workspace:GetDescendants()) do 
+                                for _, obj in pairs(Workspace:GetDescendants()) do
                                     if obj.Name == "AirWall" then
-                                        for _, wall in pairs(obj:GetChildren()) do 
+                                        for _, wall in pairs(obj:GetChildren()) do
                                             if wall:IsA("BasePart") then
                                                 wall.CanCollide = false
                                                 wall.Transparency = 1
-                                                count = count + 1 
+                                                count = count + 1
                                             end
                                         end
                                     end
@@ -3411,7 +3419,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     LblRaidStatus.Text = "⚠️ Falla al entrar."
                     HandleRaidCooldown(10)
                 end
-                
+
                 RaidState.IsProcessing = false
             end)
         end
@@ -3424,22 +3432,20 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
 
     if RaidState.IsInInstance and not RaidState.IsProcessing then
         local currentSession = RaidState.EntryTime
-        
+
         if tick() - RaidState.LastScan >= 0.5 then
             RaidState.LastScan = tick()
-            
+
             local mapIdx = RaidState.CurrentBossMap or _G.LastSelectedMap or 1
             local expectedBoss = CurrentRaidIsASC and BossPorMapaASC[mapIdx] or BossPorMapa[mapIdx]
             local fld = Utils.GetEnemyFolder()
             local bossFound, bossAlive = false, false
-            local fallbackMob, fallbackDist = nil, math.huge
-            local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 
             local function EsJefeMuerto(mob)
                 if not mob or not mob.Parent or not mob:FindFirstChild("HumanoidRootPart") then return true end
                 local hum = mob:FindFirstChild("Humanoid")
                 if hum and hum.Health <= 0 then return true end
-                
+
                 local gui = mob.HumanoidRootPart:FindFirstChild("EnemyNameGui")
                 if gui and gui:FindFirstChild("Progress") and gui.Progress:FindFirstChild("HealthNum") then
                     local txt = gui.Progress.HealthNum.Text
@@ -3569,88 +3575,88 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     end
                 end
             end
-        end 
-
-        -- 4. GESTIÓN DE SALIDA REFINADA Y PROTEGIDA
-        if RaidState.ForceExit and not RaidState.ExitTriggered then
-            RaidState.ExitTriggered = true
-            RaidState.ExitTime = tick()
-            RaidState.IsProcessing = true
-            
-            local safeMapIdx = _G.MapaOrigenAntesRuna or _G.LastSelectedMap or 1
-            local mapTarget = 50000 + safeMapIdx
-            _G.MapaOrigenAntesRuna = nil
-            
-            LblRaidStatus.Text = "🚀 Forzando extracción a M" .. safeMapIdx
-            
-            task.spawn(function()
-                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-                local quitRem = remotes and remotes:FindFirstChild("QuitRaidsMap")
-                local tpRem = remotes and remotes:FindFirstChild("LocalPlayerTeleport")
-                local startTpRem = remotes and remotes:FindFirstChild("StartLocalPlayerTeleport")
-                local tpSuccessRem = remotes and remotes:FindFirstChild("LocalPlayerTeleportSuccess")
-                local rewardRem = remotes and remotes:FindFirstChild("GainRaidsRewards")
-
-                local intentos = 0
-                while RaidState.IsProcessing and HubRunning and intentos < 5 do
-                    if RaidState.EntryTime ~= currentSession then return end
-                    if Utils.EstaEnLobby() then break end
-                    
-                    intentos = intentos + 1
-                    LblRaidStatus.Text = string.format("🚀 Extrayendo a M%d (Intento %d/5)...", safeMapIdx, intentos)
-
-                    local char = LocalPlayer.Character
-                    local r = char and char:FindFirstChild("HumanoidRootPart")
-                    if r then
-                        r.Anchored = false
-                        r.AssemblyLinearVelocity = Vector3.zero
-                    end
-
-                    if rewardRem then pcall(function() rewardRem:InvokeServer({1}) end) end
-                    if quitRem then pcall(function() quitRem:InvokeServer({ currentSlotIndex = 1, toMapId = mapTarget }) end) end
-
-                    if intentos >= 2 then
-                        if tpRem then pcall(function() tpRem:FireServer({ mapId = mapTarget }) end) end
-                        if startTpRem then pcall(function() startTpRem:FireServer({ { hostId = LocalPlayer.UserId, mapId = mapTarget } }) end) end
-                        task.wait(0.4)
-                        if tpSuccessRem then pcall(function() tpSuccessRem:InvokeServer({ slotIndex = 1, mapId = mapTarget }) end) end
-                    end
-
-                    task.wait(1.2)
-                end
-                
-                local waitExit = tick()
-                while (tick() - waitExit) < 3.0 do
-                    if RaidState.EntryTime ~= currentSession or Utils.EstaEnLobby() then break end
-                    task.wait(0.2)
-                end
-                if RaidState.EntryTime ~= currentSession then return end
-                
-                local char = LocalPlayer.Character
-                if char then
-                    local r = char:FindFirstChild("HumanoidRootPart")
-                    local hum = char:FindFirstChild("Humanoid")
-                    if r then r.Anchored = false; r.AssemblyLinearVelocity = Vector3.zero end
-                    if hum then hum.PlatformStand = false end
-                end
-                
-                if RaidState.EntryTime == currentSession and RaidState.IsProcessing then
-                    if Utils.EstaEnLobby() then
-                        RaidState.IsInInstance = false
-                        RaidState.BossDeathTime = nil
-                        RaidState.ForceExit = false
-                        RaidState.IsProcessing = false
-                        RaidState.ExitTriggered = false
-                        RaidState.BossDefeatedInSession = false
-                        LblRaidStatus.Text = "🏠 Extraído al Mapa " .. (Utils.GetCurrentMapID() or safeMapIdx)
-                    else
-                        RaidState.IsProcessing = false
-                        RaidState.ExitTriggered = false
-                        LblRaidStatus.Text = "⚠️ Aún en Raid, reintentando salida..."
-                    end
-                end
-            end)
         end
+    end
+
+    -- 4. GESTIÓN DE SALIDA REFINADA Y PROTEGIDA
+    if RaidState.ForceExit and not RaidState.ExitTriggered then
+        RaidState.ExitTriggered = true
+        RaidState.ExitTime = tick()
+        RaidState.IsProcessing = true
+        
+        local safeMapIdx = _G.MapaOrigenAntesRuna or _G.LastSelectedMap or 1
+        local mapTarget = 50000 + safeMapIdx
+        _G.MapaOrigenAntesRuna = nil
+        
+        LblRaidStatus.Text = "🚀 Forzando extracción a M" .. safeMapIdx
+        
+        task.spawn(function()
+            local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+            local quitRem = remotes and remotes:FindFirstChild("QuitRaidsMap")
+            local tpRem = remotes and remotes:FindFirstChild("LocalPlayerTeleport")
+            local startTpRem = remotes and remotes:FindFirstChild("StartLocalPlayerTeleport")
+            local tpSuccessRem = remotes and remotes:FindFirstChild("LocalPlayerTeleportSuccess")
+            local rewardRem = remotes and remotes:FindFirstChild("GainRaidsRewards")
+
+            local intentos = 0
+            while RaidState.IsProcessing and HubRunning and intentos < 5 do
+                if RaidState.EntryTime ~= currentSession then return end
+                if Utils.EstaEnLobby() then break end
+                
+                intentos = intentos + 1
+                LblRaidStatus.Text = string.format("🚀 Extrayendo a M%d (Intento %d/5)...", safeMapIdx, intentos)
+
+                local char = LocalPlayer.Character
+                local r = char and char:FindFirstChild("HumanoidRootPart")
+                if r then
+                    r.Anchored = false
+                    r.AssemblyLinearVelocity = Vector3.zero
+                end
+
+                if rewardRem then pcall(function() rewardRem:InvokeServer({1}) end) end
+                if quitRem then pcall(function() quitRem:InvokeServer({ currentSlotIndex = 1, toMapId = mapTarget }) end) end
+
+                if intentos >= 2 then
+                    if tpRem then pcall(function() tpRem:FireServer({ mapId = mapTarget }) end) end
+                    if startTpRem then pcall(function() startTpRem:FireServer({ { hostId = LocalPlayer.UserId, mapId = mapTarget } }) end) end
+                    task.wait(0.4)
+                    if tpSuccessRem then pcall(function() tpSuccessRem:InvokeServer({ slotIndex = 1, mapId = mapTarget }) end) end
+                end
+
+                task.wait(1.2)
+            end
+            
+            local waitExit = tick()
+            while (tick() - waitExit) < 3.0 do
+                if RaidState.EntryTime ~= currentSession or Utils.EstaEnLobby() then break end
+                task.wait(0.2)
+            end
+            if RaidState.EntryTime ~= currentSession then return end
+            
+            local char = LocalPlayer.Character
+            if char then
+                local r = char:FindFirstChild("HumanoidRootPart")
+                local hum = char:FindFirstChild("Humanoid")
+                if r then r.Anchored = false; r.AssemblyLinearVelocity = Vector3.zero end
+                if hum then hum.PlatformStand = false end
+            end
+            
+            if RaidState.EntryTime == currentSession and RaidState.IsProcessing then
+                if Utils.EstaEnLobby() then
+                    RaidState.IsInInstance = false
+                    RaidState.BossDeathTime = nil
+                    RaidState.ForceExit = false
+                    RaidState.IsProcessing = false
+                    RaidState.ExitTriggered = false
+                    RaidState.BossDefeatedInSession = false
+                    LblRaidStatus.Text = "🏠 Extraído al Mapa " .. (Utils.GetCurrentMapID() or safeMapIdx)
+                else
+                    RaidState.IsProcessing = false
+                    RaidState.ExitTriggered = false
+                    LblRaidStatus.Text = "⚠️ Aún en Raid, reintentando salida..."
+                end
+            end
+        end)
     end
 end)
 
