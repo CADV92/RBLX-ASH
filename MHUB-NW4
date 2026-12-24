@@ -3092,61 +3092,77 @@ local function HandleRaidCooldown(seconds)
     end)
 end
 
-local function FireGuiButton(btn)
-    if not btn then return end
-    if type(getconnections) == "function" then
-        pcall(function()
-            for _, conn in pairs(getconnections(btn.MouseButton1Click)) do conn:Fire() end
-            for _, conn in pairs(getconnections(btn.Activated)) do conn:Fire() end
-        end)
-    end
+local function SafeFireButton(btn)
+    if not btn or not btn:IsA("GuiButton") then return end
+    pcall(function()
+        if type(getconnections) == "function" then
+            for _, conn in ipairs(getconnections(btn.MouseButton1Click)) do
+                if conn and type(conn.Function) == "function" then conn:Fire() end
+            end
+            for _, conn in ipairs(getconnections(btn.Activated)) do
+                if conn and type(conn.Function) == "function" then conn:Fire() end
+            end
+        end
+    end)
+end
+
+local function InvokeOrFireReward(rem)
+    if not rem then return end
+    pcall(function()
+        if rem:IsA("RemoteFunction") then
+            rem:InvokeServer({1})
+        elseif rem:IsA("RemoteEvent") then
+            rem:FireServer({1})
+        end
+    end)
 end
 
 local function HandleRaidRewardUI()
     local pGui = LocalPlayer:FindFirstChild("PlayerGui")
     if not pGui then return false end
-    local raidPanel = pGui:FindFirstChild("RaidsFightPanel")
-    if not raidPanel then return false end
 
     local handled = false
-    local settlement = raidPanel:FindFirstChild("SettlementFrame")
-    local defeatFrame = raidPanel:FindFirstChild("Defeat")
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local gainRem = remotes and remotes:FindFirstChild("GainRaidsRewards")
 
-    if (settlement and settlement.Visible) or (defeatFrame and defeatFrame.Visible) then
-        task.spawn(function()
-            pcall(function()
-                local rem = ReplicatedStorage:FindFirstChild("Remotes")
-                local gain = rem and rem:FindFirstChild("GainRaidsRewards")
-                if gain then gain:InvokeServer({1}) end
-            end)
-        end)
-    end
-
-    if settlement and settlement.Visible then
-        local btn = settlement:FindFirstChild("CloseBtn") or settlement:FindFirstChild("ConfirmBtn")
-        if btn and btn.Visible then
+    local raidPanel = pGui:FindFirstChild("RaidsFightPanel")
+    if raidPanel then
+        local settlement = raidPanel:FindFirstChild("SettlementFrame")
+        local defeatFrame = raidPanel:FindFirstChild("Defeat")
+        if (settlement and settlement.Visible) or (defeatFrame and defeatFrame.Visible) then
             handled = true
-            FireGuiButton(btn)
-            settlement.Visible = false
+            task.spawn(function() InvokeOrFireReward(gainRem) end)
+            if settlement and settlement.Visible then
+                SafeFireButton(settlement:FindFirstChild("CloseBtn") or settlement:FindFirstChild("ConfirmBtn"))
+                settlement.Visible = false
+            end
+            if defeatFrame and defeatFrame.Visible then
+                SafeFireButton(defeatFrame:FindFirstChild("ConfirmButton"))
+                defeatFrame.Visible = false
+            end
+            local fightFrame = raidPanel:FindFirstChild("FightFrame")
+            if fightFrame then fightFrame.Visible = false end
         end
     end
 
-    if defeatFrame and defeatFrame.Visible then
-        local confirmBtn = defeatFrame:FindFirstChild("ConfirmButton")
-        if confirmBtn and confirmBtn.Visible then
-            handled = true
-            FireGuiButton(confirmBtn)
-            defeatFrame.Visible = false
+    for _, gui in ipairs(pGui:GetChildren()) do
+        if gui:IsA("ScreenGui") and gui.Enabled and gui.Name ~= "NanoHub_UI" then
+            for _, desc in ipairs(gui:GetDescendants()) do
+                if desc:IsA("TextButton") and desc.Visible then
+                    local txt = string.lower(tostring(desc.Text or ""))
+                    if txt == "confirm" or txt:find("close") then
+                        SafeFireButton(desc)
+                        handled = true
+                    end
+                end
+            end
         end
     end
 
-    if handled then
-        if LblRaidStatus then LblRaidStatus.Text = "🎁 FINALIZADO / COBRANDO..." end
-        local fightFrame = raidPanel:FindFirstChild("FightFrame")
-        if fightFrame then fightFrame.Visible = false end
-        return true
+    if handled and LblRaidStatus then
+        LblRaidStatus.Text = "🎁 FINALIZADO / COBRANDO..."
     end
-    return false
+    return handled
 end
 
 local function ClaimChestAndRewards(r)
@@ -3184,11 +3200,8 @@ local function ClaimChestAndRewards(r)
         end
     end
 
-    pcall(function()
-        local rem = ReplicatedStorage:FindFirstChild("Remotes")
-        local gain = rem and rem:FindFirstChild("GainRaidsRewards")
-        if gain then gain:InvokeServer({1}) end
-    end)
+    local rem = ReplicatedStorage:FindFirstChild("Remotes")
+    InvokeOrFireReward(rem and rem:FindFirstChild("GainRaidsRewards"))
     pcall(HandleRaidRewardUI)
     return cofreEncontrado
 end
@@ -3500,7 +3513,8 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                         if EsJefeVivoMonitor(mob) then
                             local hp = Utils.GetCurrentRealHealth(mob)
                             local lowerName = string.lower(mob.Name or "")
-                            if (lowerName:find("boss") or lowerName:find("monarch") or lowerName:find("gojo") or lowerName:find("sukuna") or (myRoot and (mRoot.Position - myRoot.Position).Magnitude < 180)) and hp > candidateHP then
+                            local nearOrRed = RaidState.IsCurrentRaidRed and ((tick() - RaidState.EntryTime) > 1.5)
+                            if (lowerName:find("boss") or lowerName:find("monarch") or lowerName:find("gojo") or lowerName:find("sukuna") or nearOrRed or (myRoot and (mRoot.Position - myRoot.Position).Magnitude < 180)) and hp > candidateHP then
                                 candidateHP = hp
                                 candidateBoss = mob
                             end
@@ -3524,6 +3538,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                 RaidState.NoBossTimer = nil
                 local activeName = RaidState.BossInst and RaidState.BossInst.Name or expectedBoss or "Boss"
                 LblRaidStatus.Text = string.format("⚔️ Jefe activo (M%d): %s", mapIdx, activeName)
+                RaidDebug("ACTIVE", string.format("map=%d boss=%s", mapIdx, activeName))
             else
                 RaidState.BossConfirmTicks = 0
                 if RaidState.SawBossAlive then
@@ -3606,7 +3621,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                     if r then r.Anchored = false; r.AssemblyLinearVelocity = Vector3.zero end
 
-                    if rewardRem then pcall(function() rewardRem:InvokeServer({1}) end) end
+                    InvokeOrFireReward(rewardRem)
                     if quitRem then pcall(function() quitRem:InvokeServer({ currentSlotIndex = 1, toMapId = mapTarget }) end) end
 
                     if intentos >= 2 then
