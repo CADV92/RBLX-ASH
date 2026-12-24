@@ -2902,7 +2902,6 @@ local function BuildVipCandidateCombos(isRedGate, mapIdx, targetMapNum)
     local candidates = {}
     local mId = (targetMapNum and targetMapNum ~= mapIdx) and MAP_TO_RUNE_ID[targetMapNum] or nil
 
-    -- 1. Solo rango (UP/DOWN) si AutoRuneSolver está activo
     if useRank then
         table.insert(candidates, { RUNE_IDS.DOWN, nil })
         table.insert(candidates, { RUNE_IDS.UP, nil })
@@ -2910,12 +2909,10 @@ local function BuildVipCandidateCombos(isRedGate, mapIdx, targetMapNum)
         table.insert(candidates, { RUNE_IDS.UP, RUNE_IDS.UP })
     end
 
-    -- 2. Solo runa de mapa si AllowMapRuneInSolver está activo (o RED)
     if useMap and mId then
         table.insert(candidates, { mId, nil })
     end
 
-    -- 3. Combinación rango + mapa solo si AMBAS opciones están activas
     if useRank and useMap and mId then
         table.insert(candidates, { RUNE_IDS.DOWN, mId })
         table.insert(candidates, { mId, RUNE_IDS.DOWN })
@@ -3075,6 +3072,128 @@ local function GetBestGlobalRaid()
 end
 
 -- ==========================================
+-- HELPERS DE COOLDOWN Y RECOMPENSAS
+-- ==========================================
+local function HandleRaidCooldown(seconds)
+    RaidState.CooldownActive = true
+    task.spawn(function()
+        local endT = tick() + seconds
+        while tick() < endT and HubRunning do
+            local rem = math.ceil(endT - tick())
+            if Config.RaidSettings.AutoRaid and BtnAutoRaid and type(BtnAutoRaid.SetState) == "function" then
+                pcall(function() BtnAutoRaid.SetState(true, "⏳ CD: " .. rem .. "s") end)
+            end
+            task.wait(0.5)
+        end
+        RaidState.CooldownActive = false
+        if Config.RaidSettings.AutoRaid and BtnAutoRaid and type(BtnAutoRaid.SetState) == "function" then
+            pcall(function() BtnAutoRaid.SetState(true, "🛑 DETENER AUTO RAID") end)
+        end
+    end)
+end
+
+local function FireGuiButton(btn)
+    if not btn then return end
+    if type(getconnections) == "function" then
+        pcall(function()
+            for _, conn in pairs(getconnections(btn.MouseButton1Click)) do conn:Fire() end
+            for _, conn in pairs(getconnections(btn.Activated)) do conn:Fire() end
+        end)
+    end
+end
+
+local function HandleRaidRewardUI()
+    local pGui = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pGui then return false end
+    local raidPanel = pGui:FindFirstChild("RaidsFightPanel")
+    if not raidPanel then return false end
+
+    local handled = false
+    local settlement = raidPanel:FindFirstChild("SettlementFrame")
+    local defeatFrame = raidPanel:FindFirstChild("Defeat")
+
+    if (settlement and settlement.Visible) or (defeatFrame and defeatFrame.Visible) then
+        task.spawn(function()
+            pcall(function()
+                local rem = ReplicatedStorage:FindFirstChild("Remotes")
+                local gain = rem and rem:FindFirstChild("GainRaidsRewards")
+                if gain then gain:InvokeServer({1}) end
+            end)
+        end)
+    end
+
+    if settlement and settlement.Visible then
+        local btn = settlement:FindFirstChild("CloseBtn") or settlement:FindFirstChild("ConfirmBtn")
+        if btn and btn.Visible then
+            handled = true
+            FireGuiButton(btn)
+            settlement.Visible = false
+        end
+    end
+
+    if defeatFrame and defeatFrame.Visible then
+        local confirmBtn = defeatFrame:FindFirstChild("ConfirmButton")
+        if confirmBtn and confirmBtn.Visible then
+            handled = true
+            FireGuiButton(confirmBtn)
+            defeatFrame.Visible = false
+        end
+    end
+
+    if handled then
+        if LblRaidStatus then LblRaidStatus.Text = "🎁 FINALIZADO / COBRANDO..." end
+        local fightFrame = raidPanel:FindFirstChild("FightFrame")
+        if fightFrame then fightFrame.Visible = false end
+        return true
+    end
+    return false
+end
+
+local function ClaimChestAndRewards(r)
+    local cofreEncontrado = false
+    if r then
+        for _, obj in pairs(Workspace:GetDescendants()) do
+            if (obj:IsA("BasePart") or obj:IsA("Model")) and (not LocalPlayer.Character or not obj:IsDescendantOf(LocalPlayer.Character)) then
+                local n = string.lower(obj.Name)
+                if n:find("chest") or n:find("box") or n:find("treasure") or n:find("reward") then
+                    local part = obj:IsA("BasePart") and obj or (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true))
+                    if part and (part.Position - r.Position).Magnitude < 1200 then
+                        cofreEncontrado = true
+                        if LblRaidStatus then LblRaidStatus.Text = "📦 Cofre encontrado, cobrando..." end
+                        r.Anchored = false
+                        r.AssemblyLinearVelocity = Vector3.zero
+                        r.CFrame = part.CFrame * CFrame.new(0, 3, 2)
+                        task.wait(0.25)
+
+                        local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt then
+                            if type(fireproximityprompt) == "function" then
+                                pcall(function() fireproximityprompt(prompt) end)
+                            else
+                                pcall(function()
+                                    prompt:InputHoldBegin()
+                                    task.wait(prompt.HoldDuration + 0.1)
+                                    prompt:InputHoldEnd()
+                                end)
+                            end
+                        end
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    pcall(function()
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        local gain = rem and rem:FindFirstChild("GainRaidsRewards")
+        if gain then gain:InvokeServer({1}) end
+    end)
+    pcall(HandleRaidRewardUI)
+    return cofreEncontrado
+end
+
+-- ==========================================
 -- LOOP PRINCIPAL DEL MOTOR (LOGÍSTICA Y COFRES)
 -- ==========================================
 local LastEnterAttempt = 0
@@ -3108,7 +3227,6 @@ local function EsJefeVivoMonitor(mob)
     if hp > threshold then return true end
     local hum = mob:FindFirstChildOfClass("Humanoid")
     if hum and hum.Health > 0 and hp <= 0 then
-        -- Si aún no hay texto de HP visible pero el Humanoid sigue vivo, no lo marcamos muerto de golpe
         return true
     end
     return false
@@ -3340,7 +3458,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
     end
 
     -- 3. GESTIÓN DE JEFE Y COFRE (MISMA LÓGICA DE VIDA DEL MONITOR)
-    if Config.RaidSettings.AutoRaid then HandleRaidRewardUI() end
+    if Config.RaidSettings.AutoRaid then pcall(HandleRaidRewardUI) end
 
     if RaidState.IsInInstance and not RaidState.IsProcessing then
         local currentSession = RaidState.EntryTime
@@ -3356,7 +3474,6 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
             local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 
             if fld then
-                -- Re-validar instancia actual primero
                 if RaidState.BossInst and EsJefeVivoMonitor(RaidState.BossInst) then
                     bossFound = true
                     bossAlive = true
