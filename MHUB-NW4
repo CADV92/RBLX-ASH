@@ -3470,7 +3470,7 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
         end
     end
 
-    -- 3. GESTIÓN DE JEFE Y COFRE (MISMA LÓGICA DE VIDA DEL MONITOR)
+    -- 3. GESTIÓN DE JEFE Y COFRE (SOLO JEFE EXPLÍCITO DECLARADO)
     if Config.RaidSettings.AutoRaid then pcall(HandleRaidRewardUI) end
 
     if RaidState.IsInInstance and not RaidState.IsProcessing then
@@ -3482,61 +3482,46 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
             local mapIdx = RaidState.CurrentBossMap or _G.LastSelectedMap or 1
             local expectedBoss = ResolverBossEsperado(mapIdx, RaidState.CurrentRaidIsASC, RaidState.IsCurrentRaidRed)
             local fld = Utils.GetEnemyFolder()
-            local bossFound, bossAlive = false, false
-            local candidateBoss, candidateHP = nil, -1
-            local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local bossAlive = false
+            local matchedBoss = nil
+
+            local function EsNombreJefeEsperado(mob)
+                if not mob or not expectedBoss or not mob.Name then return false end
+                local mobName = string.lower(mob.Name)
+                local expName = string.lower(expectedBoss)
+                return mobName == expName or string.find(mobName, expName, 1, true) ~= nil
+            end
 
             if fld then
-                if RaidState.BossInst and EsJefeVivoMonitor(RaidState.BossInst) then
-                    bossFound = true
+                if RaidState.BossInst and EsNombreJefeEsperado(RaidState.BossInst) and EsJefeVivoMonitor(RaidState.BossInst) then
                     bossAlive = true
-                    local bRoot = RaidState.BossInst:FindFirstChild("HumanoidRootPart")
-                    if bRoot then LastBossPos = bRoot.CFrame end
+                    matchedBoss = RaidState.BossInst
                 else
-                    for _, mob in pairs(fld:GetChildren()) do
-                        local mRoot = mob:FindFirstChild("HumanoidRootPart")
-                        if not mRoot then continue end
-
-                        local isMatch = expectedBoss and mob.Name and (
-                            mob.Name == expectedBoss or string.find(string.lower(mob.Name), string.lower(expectedBoss), 1, true)
-                        )
-                        if isMatch then
-                            bossFound = true
-                            if EsJefeVivoMonitor(mob) then
-                                bossAlive = true
-                                RaidState.BossInst = mob
-                                LastBossPos = mRoot.CFrame
-                                break
-                            end
+                    for _, mob in ipairs(fld:GetChildren()) do
+                        if EsNombreJefeEsperado(mob) and mob:FindFirstChild("HumanoidRootPart") and EsJefeVivoMonitor(mob) then
+                            bossAlive = true
+                            matchedBoss = mob
+                            break
                         end
-
-                        if EsJefeVivoMonitor(mob) then
-                            local hp = Utils.GetCurrentRealHealth(mob)
-                            local lowerName = string.lower(mob.Name or "")
-                            local nearOrRed = RaidState.IsCurrentRaidRed and ((tick() - RaidState.EntryTime) > 1.5)
-                            if (lowerName:find("boss") or lowerName:find("monarch") or lowerName:find("gojo") or lowerName:find("sukuna") or nearOrRed or (myRoot and (mRoot.Position - myRoot.Position).Magnitude < 180)) and hp > candidateHP then
-                                candidateHP = hp
-                                candidateBoss = mob
-                            end
-                        end
-                    end
-
-                    if not bossAlive and candidateBoss then
-                        bossAlive = true
-                        RaidState.BossInst = candidateBoss
-                        local cRoot = candidateBoss:FindFirstChild("HumanoidRootPart")
-                        if cRoot then LastBossPos = cRoot.CFrame end
                     end
                 end
             end
 
-            if bossAlive and not RaidState.BossDeathTime then
+            if matchedBoss then
+                RaidState.BossInst = matchedBoss
+                local bRoot = matchedBoss:FindFirstChild("HumanoidRootPart")
+                if bRoot then LastBossPos = bRoot.CFrame end
+            else
+                RaidState.BossInst = nil
+            end
+
+            if bossAlive and not RaidState.BossDeathTime and not RaidState.RewardClaimStarted then
                 RaidState.BossConfirmTicks = (RaidState.BossConfirmTicks or 0) + 1
                 RaidState.DeadConfirmTicks = 0
                 RaidState.MissingBossTicks = 0
                 if RaidState.BossConfirmTicks >= 2 then RaidState.SawBossAlive = true end
                 RaidState.NoBossTimer = nil
-                local activeName = RaidState.BossInst and RaidState.BossInst.Name or expectedBoss or "Boss"
+                local activeName = matchedBoss and matchedBoss.Name or expectedBoss or "Boss"
                 LblRaidStatus.Text = string.format("⚔️ Jefe activo (M%d): %s", mapIdx, activeName)
                 RaidDebug("ACTIVE", string.format("map=%d boss=%s", mapIdx, activeName))
             else
@@ -3545,10 +3530,9 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                     RaidState.DeadConfirmTicks = (RaidState.DeadConfirmTicks or 0) + 1
                     RaidState.MissingBossTicks = (RaidState.MissingBossTicks or 0) + 1
                     local maxDead = RaidState.IsCurrentRaidRed and 6 or 4
-                    LblRaidStatus.Text = string.format("⏳ Confirmando muerte (%d/%d)...", RaidState.DeadConfirmTicks, maxDead)
+                    LblRaidStatus.Text = string.format("⏳ Confirmando muerte de %s (%d/%d)...", tostring(expectedBoss or "Boss"), RaidState.DeadConfirmTicks, maxDead)
 
                     if RaidState.DeadConfirmTicks >= maxDead and not RaidState.BossDeathTime and not RaidState.RewardClaimStarted then
-                        RaidState.BossInst = nil
                         RaidState.BossDeathTime = tick()
                         RaidState.RewardClaimStarted = true
                         LblRaidStatus.Text = "💀 Jefe eliminado. Cobrando cofres..."
@@ -3574,10 +3558,9 @@ local raidEngineConn = RunService.Heartbeat:Connect(function()
                         end)
                     end
                 else
-                    RaidState.BossInst = nil
                     if not RaidState.NoBossTimer then RaidState.NoBossTimer = tick() end
                     local seg = math.floor(tick() - RaidState.NoBossTimer)
-                    LblRaidStatus.Text = string.format("🔎 Esperando Jefe M%d (%ds)...", mapIdx, seg)
+                    LblRaidStatus.Text = string.format("🔎 Esperando %s M%d (%ds)...", tostring(expectedBoss or "Boss"), mapIdx, seg)
                     if seg >= 25 and not RaidState.BossDeathTime and not RaidState.RewardClaimStarted then
                         RaidState.BossDeathTime = tick()
                         RaidState.RewardClaimStarted = true
