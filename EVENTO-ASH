@@ -3,20 +3,22 @@
 -- ==============================================================================
 local CONFIG = {
     -- Módulos al iniciar el script (true = inicia activado | false = inicia apagado)
-    ActivarBossAlIniciar      = false, -- Inicia Event Boss (solo jefes si Esferas está en false)
-    ActivarEsferasAlIniciar   = false, -- Inicia Auto-Esferas + Panel de Esferas
-    ActivarGoldShopAlIniciar  = true,  -- Inicia Auto-Buy de Cash Rolls y Antiques M22
-    ActivarAntiLagAlIniciar   = false, -- Inicia bloqueo de partículas/efectos
+    ActivarBossAlIniciar       = false, -- Inicia Event Boss (solo jefes si Esferas está en false)
+    ActivarEsferasAlIniciar    = false, -- Inicia Auto-Esferas + Panel de Esferas
+    ActivarGoldShopAlIniciar   = true,  -- Inicia Auto-Buy de Cash Rolls y Antiques M22
+    ActivarAntiLagAlIniciar    = false, -- Inicia bloqueo de partículas/efectos
+    ActivarAutoJinWooAlIniciar = false, -- Inicia ejecución de HEVENT-CHRISTMAS
+    ActivarGemasAlIniciar      = false, -- Ejecuta el lanzador remoto de Gemas/Armas
 
     -- Ajustes del Event Boss
-    MetralletaActivaAlIniciar = false, -- false = Sincroniza automáticamente al presionar K
-    PausarHubExterno          = true,  -- true = Pausa tu Mirror Hub externo durante el evento
+    MetralletaActivaAlIniciar  = false, -- false = Sincroniza automáticamente al presionar K
+    PausarHubExterno           = true,  -- true = Pausa tu Mirror Hub externo durante el evento
 
     -- Atajos de teclado
-    TeclaMetralleta           = Enum.KeyCode.K,
-    TeclaPanelEsferas         = Enum.KeyCode.B,
-    TeclaOcultarTodo          = Enum.KeyCode.LeftControl,
-    TeclaAntiLag              = Enum.KeyCode.F4
+    TeclaMetralleta            = Enum.KeyCode.K,
+    TeclaPanelEsferas          = Enum.KeyCode.B,
+    TeclaOcultarTodo           = Enum.KeyCode.LeftControl,
+    TeclaAntiLag               = Enum.KeyCode.F4
 }
 
 -- ==============================================================================
@@ -637,6 +639,162 @@ function DragonBallSystem.RecogerUnaEsfera(item)
     end
 
     return (not item.obj or not item.obj.Parent)
+end
+
+-- ==============================================================================
+-- 3B. MÓDULO AUTOJINWOO (HEVENT-CHRISTMAS)
+-- ==============================================================================
+local AUTO_JINWOO_URL = "https://raw.githubusercontent.com/CADV92/RBLX-ASH/refs/heads/main/HEVENT-CHRISTMAS"
+
+local AutoJinWooState = {
+    Enabled = false,
+    RunId = 0,
+    Ejecutado = false,
+    EstadoTexto = "OFF"
+}
+local onAutoJinWooChanged = nil
+
+local function EjecutarAutoJinWoo(runId)
+    if not AutoJinWooState.Enabled or AutoJinWooState.RunId ~= runId or not ScriptSigueActivo() then
+        return
+    end
+
+    AutoJinWooState.EstadoTexto = "Cargando..."
+    if onAutoJinWooChanged then onAutoJinWooChanged() end
+
+    local okFetch, source = pcall(function()
+        return game:HttpGet(AUTO_JINWOO_URL)
+    end)
+
+    if not okFetch or type(source) ~= "string" or #source == 0 then
+        warn("[AutoJinWoo] Error al descargar HEVENT-CHRISTMAS:", tostring(source))
+        AutoJinWooState.EstadoTexto = "Error HTTP"
+        if onAutoJinWooChanged then onAutoJinWooChanged() end
+        return
+    end
+
+    if not AutoJinWooState.Enabled or AutoJinWooState.RunId ~= runId or not ScriptSigueActivo() then
+        return
+    end
+
+    local chunk, errCompile = loadstring(source)
+    if not chunk then
+        warn("[AutoJinWoo] Error al compilar HEVENT-CHRISTMAS:", tostring(errCompile))
+        AutoJinWooState.EstadoTexto = "Error Load"
+        if onAutoJinWooChanged then onAutoJinWooChanged() end
+        return
+    end
+
+    local okRun, errRun = pcall(chunk)
+    if not okRun then
+        warn("[AutoJinWoo] Error al ejecutar HEVENT-CHRISTMAS:", tostring(errRun))
+        AutoJinWooState.EstadoTexto = "Error Run"
+        if onAutoJinWooChanged then onAutoJinWooChanged() end
+        return
+    end
+
+    AutoJinWooState.Ejecutado = true
+    AutoJinWooState.EstadoTexto = "ON"
+    print("[AutoJinWoo] HEVENT-CHRISTMAS ejecutado correctamente.")
+    if onAutoJinWooChanged then onAutoJinWooChanged() end
+end
+
+local function SetAutoJinWooEnabled(estado)
+    if AutoJinWooState.Enabled == estado then return end
+    AutoJinWooState.Enabled = estado
+    AutoJinWooState.RunId += 1
+    local myRunId = AutoJinWooState.RunId
+
+    if not estado then
+        AutoJinWooState.EstadoTexto = "OFF"
+        if onAutoJinWooChanged then onAutoJinWooChanged() end
+        return
+    end
+
+    AutoJinWooState.EstadoTexto = "Cargando..."
+    if onAutoJinWooChanged then onAutoJinWooChanged() end
+
+    task.spawn(function()
+        EjecutarAutoJinWoo(myRunId)
+    end)
+end
+
+-- ==============================================================================
+-- 3C. LANZADOR REMOTO GEMAS/ARMAS (PASTEFY)
+-- ==============================================================================
+local GEMAS_ARMAS_URL = "https://pastefy.app/Oe5qRHI9/raw"
+
+local GemasArmasState = {
+    Enabled = false,
+    RunId = 0,
+    Ejecutado = false,
+    EstadoTexto = "OFF"
+}
+local onGemasArmasChanged = nil
+
+local function EjecutarGemasArmas(runId)
+    if not GemasArmasState.Enabled or GemasArmasState.RunId ~= runId or not ScriptSigueActivo() then
+        return
+    end
+
+    GemasArmasState.EstadoTexto = "Cargando..."
+    if onGemasArmasChanged then onGemasArmasChanged() end
+
+    local okFetch, source = pcall(function()
+        return game:HttpGet(GEMAS_ARMAS_URL)
+    end)
+
+    if not okFetch or type(source) ~= "string" or #source == 0 then
+        warn("[GemasArmas] Error al descargar script:", tostring(source))
+        GemasArmasState.EstadoTexto = "Error HTTP"
+        if onGemasArmasChanged then onGemasArmasChanged() end
+        return
+    end
+
+    if not GemasArmasState.Enabled or GemasArmasState.RunId ~= runId or not ScriptSigueActivo() then
+        return
+    end
+
+    local chunk, errCompile = loadstring(source)
+    if not chunk then
+        warn("[GemasArmas] Error al compilar script:", tostring(errCompile))
+        GemasArmasState.EstadoTexto = "Error Load"
+        if onGemasArmasChanged then onGemasArmasChanged() end
+        return
+    end
+
+    local okRun, errRun = pcall(chunk)
+    if not okRun then
+        warn("[GemasArmas] Error al ejecutar script:", tostring(errRun))
+        GemasArmasState.EstadoTexto = "Error Run"
+        if onGemasArmasChanged then onGemasArmasChanged() end
+        return
+    end
+
+    GemasArmasState.Ejecutado = true
+    GemasArmasState.EstadoTexto = "ON"
+    print("[GemasArmas] Script ejecutado correctamente.")
+    if onGemasArmasChanged then onGemasArmasChanged() end
+end
+
+local function SetGemasArmasEnabled(estado)
+    if GemasArmasState.Enabled == estado then return end
+    GemasArmasState.Enabled = estado
+    GemasArmasState.RunId += 1
+    local myRunId = GemasArmasState.RunId
+
+    if not estado then
+        GemasArmasState.EstadoTexto = "OFF"
+        if onGemasArmasChanged then onGemasArmasChanged() end
+        return
+    end
+
+    GemasArmasState.EstadoTexto = "Cargando..."
+    if onGemasArmasChanged then onGemasArmasChanged() end
+
+    task.spawn(function()
+        EjecutarGemasArmas(myRunId)
+    end)
 end
 
 -- ==============================================================================
@@ -1314,7 +1472,7 @@ task.spawn(function()
 end)
 
 -- ==============================================================================
--- 4. PANEL DE CONTROL UNIFICADO (4 MÓDULOS INDEPENDIENTES)
+-- 4. PANEL DE CONTROL UNIFICADO (6 MÓDULOS INDEPENDIENTES)
 -- ==============================================================================
 local ctrlGui = Instance.new("ScreenGui")
 ctrlGui.Name = "ASH_ControlPanelUI"
@@ -1325,8 +1483,8 @@ if not pcall(function() ctrlGui.Parent = CoreGui end) then ctrlGui.Parent = play
 
 local ctrlFrame = Instance.new("Frame")
 ctrlFrame.Name = "ControlPanel"
-ctrlFrame.Size = UDim2.new(0, 225, 0, 152)
-ctrlFrame.Position = UDim2.new(0, 16, 0.5, -76)
+ctrlFrame.Size = UDim2.new(0, 225, 0, 210)
+ctrlFrame.Position = UDim2.new(0, 16, 0.5, -105)
 ctrlFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 27)
 ctrlFrame.BorderSizePixel = 0
 ctrlFrame.Parent = ctrlGui
@@ -1455,6 +1613,44 @@ btnAntiLag.MouseButton1Click:Connect(function()
     ToggleEfectosVisuales(not _G.AntiLagActivo)
 end)
 
+-- Fila 5: AutoJinWoo (HEVENT-CHRISTMAS)
+local btnJinWoo, lblJinWoo = CrearFilaModulo(5, "AutoJinWoo", "OFF")
+onAutoJinWooChanged = function()
+    if AutoJinWooState.Enabled then
+        btnJinWoo.Text = AutoJinWooState.EstadoTexto
+        btnJinWoo.BackgroundColor3 = (AutoJinWooState.EstadoTexto == "ON")
+            and Color3.fromRGB(45, 175, 95)
+            or Color3.fromRGB(220, 145, 35)
+        lblJinWoo.Text = "AutoJinWoo (Christmas)"
+    else
+        btnJinWoo.Text = "OFF"
+        btnJinWoo.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+        lblJinWoo.Text = "AutoJinWoo"
+    end
+end
+btnJinWoo.MouseButton1Click:Connect(function()
+    SetAutoJinWooEnabled(not AutoJinWooState.Enabled)
+end)
+
+-- Fila 6: Gemas/Armas (Pastefy)
+local btnGemas, lblGemas = CrearFilaModulo(6, "Gemas/Armas", "OFF")
+onGemasArmasChanged = function()
+    if GemasArmasState.Enabled then
+        btnGemas.Text = GemasArmasState.EstadoTexto
+        btnGemas.BackgroundColor3 = (GemasArmasState.EstadoTexto == "ON")
+            and Color3.fromRGB(45, 175, 95)
+            or Color3.fromRGB(220, 145, 35)
+        lblGemas.Text = "Gemas/Armas (Pastefy)"
+    else
+        btnGemas.Text = "OFF"
+        btnGemas.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+        lblGemas.Text = "Gemas/Armas"
+    end
+end
+btnGemas.MouseButton1Click:Connect(function()
+    SetGemasArmasEnabled(not GemasArmasState.Enabled)
+end)
+
 -- ==============================================================================
 -- 5. ATAJOS DE TECLADO UNIFICADOS Y ARRANQUE SEGÚN CONFIG
 -- ==============================================================================
@@ -1501,4 +1697,10 @@ if CONFIG.ActivarAntiLagAlIniciar then
     ToggleEfectosVisuales(true, true)
 else
     onAntiLagChanged()
+end
+if CONFIG.ActivarAutoJinWooAlIniciar then
+    SetAutoJinWooEnabled(true)
+end
+if CONFIG.ActivarGemasAlIniciar then
+    SetGemasArmasEnabled(true)
 end
